@@ -80,6 +80,14 @@ local function bounds(m,x)
     if m==456 then return 0,(1+x)/3 end
     if m==480 then return 0,(2-x)/3 end
 end
+local function doorColumn(p)
+    if p.k==1 and not bounds(p.mask,.5) then
+        for i=0,2 do
+            if marked(p.mask,i+1) and marked(p.mask,i+4) and not marked(p.mask,i+7)
+                and bit32.band(p.mask,7)==2^i then return i end
+        end
+    end
+end
 local function solid(p,x,y)
     local i=index(p,x,y)
     if not i then return false end
@@ -156,7 +164,7 @@ local function aim(p,c,d,editing)
     if t<.1 or t>18 then return end
     local x,y=coords(p,add(c,d,t))
     local i=index(p,x,y)
-    if i and (editing or solid(p,x,y)) then return t,i end
+    if i and (editing or solid(p,x,y) or (p.closed and y<2/3 and floor(3*x)==doorColumn(p))) then return t,i end
 end
 local function same(a,b)
     return a.x==b.x and a.y==b.y and a.z==b.z and a.k==b.k
@@ -179,7 +187,7 @@ local function resolve(p,old,a)
         if x>=0 and x<1 and before*b<=0 and before~=b then
             for _,dy in ipairs({.15,1.55}) do
                 local i=index(p,x,y+dy/H)
-                if i and solid(p,x,y+dy/H) then
+                if i and (solid(p,x,y+dy/H) or (p.closed and y+dy/H<2/3 and floor(3*x)==doorColumn(p))) then
                     local _,_,f=frame(p)
                     return add(a,f,(before>0 and .12 or -.12)-b)
                 end
@@ -255,6 +263,16 @@ local function draw(p,preview)
     local n=size(p)
     local flat=editing and p.k==4
     local function at(x,y,id) return point(p,x/n,y/n,flat,id) end
+    local colDoor=not editing and doorColumn(p)
+    if colDoor then
+        local a=at(colDoor,0)
+        local _,_,f=frame(p)
+        local b=p.closed and at(colDoor+1,0) or add(a,f,S/3)
+        local c,d=add(b,up,H*2/3),add(a,up,H*2/3)
+        panel(a,b,c,d,timber,{.64,.35,.15,.94},22,5)
+        line(a,c,timber,4)
+        line(add(b,up,1),add(b,up,1.12),yellow,6)
+    end
     if not editing and p.k==1 and bounds(p.mask,.5) then
         for j=0,31 do
             local x=j/32
@@ -426,6 +444,25 @@ local notice,ttl="",0
 local function report(n)
     if n>0 then notice,ttl="Collapsed: "..n,100 end
 end
+-- Brackets browse templates. The free selection grid remains available.
+local patterns={
+    {0,8,16,32,40,9,18,36,41,44,63,27,54,200,416,11,38,448,504,472,496,219,438},
+    {0,1,2,4,8,3,12,5,10,7,11,13,14,6,9},
+    {{},{1,3},{2,4},{1,2,4},{2,1,3},{1,3,4,2},{2,4,3,1}},
+    {0,1,2,4,8,3,12,5,10,6,9,7,11,13,14},
+}
+local function browse(k,delta)
+    local list=patterns[k]
+    local current=1
+    for i,shape in ipairs(list) do
+        if k==3 then
+            if table.concat(shape)==table.concat(route) then current=i break end
+        elseif shape==draft then current=i break end
+    end
+    local nextShape=list[(current-1+delta)%#list+1]
+    if k==3 then route=table.clone(nextShape) draft=0 else draft=nextShape end
+    paint=nil
+end
 local function finish()
     if edit.k==3 then
         if #route==1 then status="Select 2-4 adjacent tiles" return end
@@ -433,6 +470,7 @@ local function finish()
     end
     if valid(edit,draft) then
         edit.mask=draft
+        edit.closed=doorColumn(edit)~=nil
         if edit.k==3 then
             edit.route=#route>0 and table.clone(route) or nil
             edit.r=rotation
@@ -520,11 +558,20 @@ local function tick()
     if not base then base=terrain(a.x,a.y,a.z) or a.z end
     if active and pressed(0x78) then physics=not physics end
     local nearest,target=19,nil
+    local door,range=nil,3.8
     local fixed=a
     local canMove=physics and lastPed==ped and previous and dot(sub(a,previous),sub(a,previous))<1
     for idx,p in ipairs(pieces) do
         local delta=sub(a,p)
         local dist=dot(delta,delta)
+        if dist<36 and not edit then
+            local column=doorColumn(p)
+            if column then
+                local deltaDoor=sub(a,point(p,(column+.5)/3,0))
+                local distance=math.sqrt(dot(deltaDoor,deltaDoor))
+                if distance<range then door,range=p,distance end
+            end
+        end
         if dist<36 and canMove then fixed=resolve(p,previous,fixed) end
         if dist<900 then
             if p~=edit then draw(p,nil) end
@@ -536,6 +583,7 @@ local function tick()
         read("ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",ped,fixed.x,fixed.y,fixed.z,false,false,false,0)
     end
     previous,lastPed=fixed,ped
+    if pressed(71) and door then door.closed=not door.closed end
     if not active then return end
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
     plans(ped)
@@ -546,6 +594,8 @@ local function tick()
         local _,id=aim(edit,cam,forward,true)
         hover=id
         if pressed(27) or dot(sub(a,edit),sub(a,edit))>225 then edit=nil paint=nil return end
+        if pressed(219) then browse(edit.k,-1) end
+        if pressed(221) then browse(edit.k,1) end
         if reset then draft=0 paint=nil route={} rotation=edit.r end
         if edit.k==3 then
             if pressed(82) then rotation=(rotation+1)%4 end
@@ -631,5 +681,5 @@ ui.on_hud(function()
         edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "Drag LMB and release to apply    RMB Reset    E Apply    Esc Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     R Rotate    LMB Build    E Edit",1,1,1,1)
-    ui.draw_text(42,h-66,string.format("F6 Exit    PgUp/Dn %+d    Home 0    Del Remove    Backspace Undo",level),.7,.8,.93,1)
+    ui.draw_text(42,h-66,edit and "[ / ] Templates    R Rotate ramp    G Door after edit" or string.format("F6 Exit   PgUp/Dn %+d   Home 0   Del Remove   Backspace Undo   G Door",level),.7,.8,.93,1)
 end)
