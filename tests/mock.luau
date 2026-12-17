@@ -4,12 +4,41 @@ local keys={}
 local cx,cy,cz=2.5,-2,1.8
 local draws=0
 local function noop() end
+local fake,serial={},0
+local unload
 local vise={
+    on_unload=function(fn) unload=fn end,
+    mm3_64=function(s) return s end,
     on_tick=noop,joaat=noop,
     input={is_key_down=function(k) return keys[k]==true end},
     ui={on_hud=function(fn) hud=fn end,viewport_size=function() return 1920,1080 end,
         draw_line=function() draws+=1 end,draw_rect=noop,draw_text=noop},
     native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out)
+        if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
+        if name=="MISC::GET_MODEL_DIMENSIONS" then
+            buffer.writef32(y,0,-.55) buffer.writef32(y,4,-.6)
+            buffer.writef32(z,0,.55) buffer.writef32(z,4,.6) buffer.writef32(z,8,.13)
+            return
+        end
+        if name=="VISE::_CREATE_OBJECT" then
+            serial+=1
+            fake[tostring(serial)]={model=x,x=y,y=z,z=out}
+            return 1
+        end
+        if name=="OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+            for h,t in pairs(fake) do
+                if (x-t.x)^2+(y-t.y)^2+(z-t.z)^2<out*out then return h end
+            end
+            return
+        end
+        if name=="ENTITY::DOES_ENTITY_EXIST" then return fake[x]~=nil end
+        if name=="ENTITY::GET_ENTITY_MODEL" then return fake[x].model end
+        if name=="ENTITY::SET_ENTITY_ROTATION" then fake[x].pitch=y end
+        if name=="ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then assert(fake[x],"player moved") end
+        if name=="ENTITY::FREEZE_ENTITY_POSITION" then fake[x].locked=y end
+        if name=="ENTITY::SET_ENTITY_COLLISION" then fake[x].collision=y end
+        if name=="ENTITY::GET_ENTITY_COLLISION_DISABLED" then return not fake[x].collision end
+        if name=="OBJECT::DELETE_OBJECT" then fake[buffer.tostring(x)]=nil end
         if name=="MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then buffer.writef32(out,0,0) return true end
         if name=="PLAYER::PLAYER_PED_ID" then return 1 end
         if name=="ENTITY::GET_ENTITY_COORDS" then return 2.5,1,0 end
