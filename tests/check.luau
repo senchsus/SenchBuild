@@ -215,3 +215,41 @@ for k=1,4 do
     end
 end
 print("Wood palette, stable boards, open window and swinging door passed")
+
+local images=0
+ui.draw_image=function(path,x,y,w,h,r,g,b,alpha)
+    assert(string.match(path,"^SenchWood/%d+%.png$"))
+    assert(w>0 and h>0)
+    if alpha>0 then images+=1 end
+    return true
+end
+lines={}
+for i=1,24 do hud() end
+assert(loaded==72)
+local front=candidate(vec(2,0,0),1,0,0)
+local function pagesFor(mask)
+    front.mask=mask
+    pageBudget=720
+    lines={}
+    images=0
+    draw(front,nil)
+    hud()
+    return images
+end
+assert(pagesFor(0)==72)
+assert(pagesFor(16)==64)
+assert(pagesFor(18)==56)
+front.closed=true
+assert(pagesFor(18)==72)
+edit=front
+assert(pagesFor(0)==0)
+edit=nil
+ui.draw_image=function() return false end
+hud()
+lines={}
+pageBudget=720
+draw(front,nil)
+hud()
+assert(loaded==0)
+material(front)
+print("Wall pages, window, door, edit grid and material fallback passed")
