@@ -525,6 +525,7 @@ local function pump()
         end
     end
     if cooldown>0 or #pending>0 then return end
+    if #pieces==0 and #toolsHeld==0 then return end
     cooldown=3
     if requestHand() then return end
     local budget=1
@@ -966,7 +967,7 @@ local function tick()
     local reason
     if not model then reason=status
     elseif building>=40 or #retire>10 then reason="Wait"
-    elseif #pieces>=192 then reason="Limit"
+    elseif count>=LIMIT then reason="Panel limit"
     elseif not supported(ghost) then reason="No support" end
     for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
     if reason~="Occupied" then
