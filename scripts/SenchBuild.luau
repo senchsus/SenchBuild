@@ -180,28 +180,6 @@ end
 local function valid(p,m)
     return m>=0 and m<(p.k==1 and 511 or 15) and floor(m)==m
 end
-local function resolve(p,old,a)
-    local x,y,b=coords(p,a)
-    if p.k==1 then
-        local _,_,before=coords(p,old)
-        if x>=0 and x<1 and before*b<=0 and before~=b then
-            for _,dy in ipairs({.15,1.55}) do
-                local i=index(p,x,y+dy/H)
-                if i and (solid(p,x,y+dy/H) or (p.closed and y+dy/H<2/3 and floor(3*x)==doorColumn(p))) then
-                    local _,_,f=frame(p)
-                    return add(a,f,(before>0 and .12 or -.12)-b)
-                end
-            end
-        end
-    else
-        local i=index(p,x,y)
-        if i and solid(p,x,y) then
-            local z=p.z+H*height(p,x,y)
-            if old.z>=z-.44 and a.z<=z and a.z>=z-.65 then return vec(a.x,a.y,z) end
-        end
-    end
-    return a
-end
 local native=vise.native.call
 local ui=vise.ui
 local function read(name,sig,...)
@@ -257,221 +235,8 @@ local function triangle(a,b,c,col,fill)
     end
     line(a,b,col,2) line(b,c,col,2) line(c,a,col,2)
 end
--- Original pine palette. Plank coordinates stay attached to the piece.
-local pine={
-    {.55,.48,.41,1},{.74,.69,.59,1},{.34,.27,.19,1},
-    {.42,.35,.29,1},{.70,.63,.54,1},{.73,.64,.52,1},
-}
-local edge={.25,.18,.14,1}
-local sun={.86,.75,.59,.96}
-local grain={.41,.21,.12,.58}
-local rope={.68,.54,.34,1}
-local function mix(a,b,t) return add(a,sub(b,a),t) end
-local screenHeight=1080
-local function plank(a,b,c,d,seed,detail)
-    -- a -> b along the grain. Sweep across the length to fill trapezoids.
-    local col=pine[1+seed%#pine]
-    local ax,ay=project(a)
-    local bx,by=project(b)
-    local cx,cy=project(c)
-    local dx,dy=project(d)
-    if ax and bx and cx and dx then
-        if min(ax,bx,cx,dx)>1.5 or max(ax,bx,cx,dx)<-1.5
-            or min(ay,by,cy,dy)>.53 or max(ay,by,cy,dy)<-.53 then return end
-    end
-    local function span(x,y,u,v)
-        if not x or not u then return 44 end
-        return math.sqrt((x-u)^2+(y-v)^2)*screenHeight
-    end
-    local width=max(span(ax,ay,dx,dy),span(bx,by,cx,cy))
-    local count=math.clamp(math.ceil(width/6),2,detail and 22 or 6)
-    local step=math.clamp(width/count+1,1,16)
-    for i=1,count do
-        local t=(i-.5)/count
-        line(mix(a,d,t),mix(b,c,t),col,step)
-    end
-    line(a,b,edge,2.4)
-    line(c,d,sun,1.4)
-    line(a,d,edge,1.6)
-    line(b,c,edge,1.6)
-    if not detail or width<9 then return end
-    local function uv(x,y) return mix(mix(a,b,x),mix(d,c,x),y) end
-    local k=.26+.055*(seed%9)
-    line(uv(.01,.11),uv(.98,.11),grain,1.8)
-    line(uv(.07,.82),uv(.78,.87),sun,1)
-    line(uv(.04,.40),uv(k-.09,.43),grain,1.5)
-    line(uv(k-.09,.43),uv(k,.29),grain,1.3)
-    line(uv(k,.29),uv(k+.12,.44),grain,1.3)
-    line(uv(k+.12,.44),uv(.97,.48),grain,1.3)
-    if seed%3==0 then
-        line(uv(k-.035,.5),uv(k+.045,.51),edge,3.8)
-        line(uv(k-.08,.57),uv(k,.7),grain,2)
-        line(uv(k,.7),uv(k+.11,.56),grain,2)
-    end
-    if seed%2==0 then
-        line(uv(.99,.68),uv(.86,.61),edge,1.6)
-        line(uv(.86,.61),uv(.80,.65),grain,1.2)
-    end
-end
-local function beam(a,b,detail)
-    line(a,b,edge,detail and 12 or 5)
-    line(a,b,pine[3],detail and 8 or 3)
-    if not detail then return end
-    line(a,b,sun,1.5)
-    for _,t in ipairs({.08,.88}) do
-        line(mix(a,b,t),mix(a,b,t+.046),edge,13)
-        for j=0,2 do
-            local u=t+j*.017
-            line(mix(a,b,u),mix(a,b,u+.011),rope,12)
-        end
-    end
-end
--- VISE 0.7.1 has axis-aligned image draws. Project the page boundaries once
--- per wall, then draw adjacent rectangles in the same depth order as timber.
-local pages={}
-for i=0,71 do pages[i+1]="SenchWood/"..i..".png" end
-local loaded=0
-local attempts=0
-local pageBudget=0
-local function wallTexture(p)
-    if p.k~=1 or loaded<72 or pageBudget<72 then return false end
-    local o,u,f=frame(p)
-    local facing=dot(sub(cam,o),f)
-    if abs(facing)<.2 then return false end
-    local column=doorColumn(p)
-    local start=#lines
-    local function vertex(i,j)
-        local a=add(add(o,u,S*i/12),up,H*(1-j/6))
-        local x,y=project(a)
-        if x then return {x,y} end
-    end
-    local function row(j)
-        local result={}
-        for i=0,12 do result[i]=vertex(i,j) end
-        return result
-    end
-    local prev=row(0)
-    for j=0,5 do
-        local nextRow=row(j+1)
-        for i=0,11 do
-            local x,y=(i+.5)/12,1-(j+.5)/6
-            local door=column and floor(i/4)==column and j>=2
-            if not (solid(p,x,y) or (door and p.closed)) then continue end
-            local a,b,c,d=prev[i],prev[i+1],nextRow[i+1],nextRow[i]
-            if not (a and b and c and d) then continue end
-            local left,rightEdge=min(a[1],b[1],c[1],d[1]),max(a[1],b[1],c[1],d[1])
-            local upper,lower=min(a[2],b[2],c[2],d[2]),max(a[2],b[2],c[2],d[2])
-            if rightEdge< -1.6 or left>1.6 or lower<-.51 or upper>.51 then continue end
-            if rightEdge-left>3 or lower-upper>3 then continue end
-            -- Reverse the page order when viewing the wall from behind.
-            local src=a[1]<=b[1] and i or 11-i
-            table.insert(lines,{left,upper,rightEdge,lower,pages[1+12*j+src],0})
-        end
-        prev=nextRow
-    end
-    if #lines==start then return false end
-    pageBudget-=#lines-start
-    if column then
-        local hinge=point(p,column/3,0)
-        local endPoint=p.closed and point(p,(column+1)/3,0) or add(hinge,f,S/3)
-        if not p.closed then
-            local function doorAt(x,y) return add(mix(hinge,endPoint,x),up,y*H*2/3) end
-            for i=0,3 do
-                plank(doorAt(i/4,0),doorAt(i/4,1),doorAt((i+1)/4,1),doorAt((i+1)/4,0),i,true)
-            end
-        end
-        beam(hinge,add(endPoint,up,H*2/3),true)
-        line(add(endPoint,up,1),add(endPoint,up,1.15),yellow,6)
-    end
-    return true
-end
-local function timberSurface(p)
-    if wallTexture(p) then return end
-    local delta=sub(p,cam)
-    local dist=dot(delta,delta)
-    local detail=dist<100 and #lines<6200
-    local seed=math.floor(p.x*7+p.y*13+p.z*17)+p.k
-    local function at(x,y,id) return point(p,x,y,false,id) end
-    if p.k==1 then
-        local count=detail and 12 or 6
-        for i=0,count-1 do
-            local l,r=i/count,(i+1)/count
-            local function strip(lo,hi,top,finish)
-                local a,b,c,d=at(l,lo),at(l,hi),at(r,finish or hi),at(r,top or lo)
-                plank(a,b,c,d,seed+i*5,detail)
-            end
-            local lo,hi=bounds(p.mask,l+.0001)
-            if lo then
-                local lo2,hi2=bounds(p.mask,r-.0001)
-                strip(lo,hi,lo2,hi2)
-            else
-                local start=nil
-                for j=0,3 do
-                    local on=j<3 and solid(p,(l+r)/2,(j+.5)/3)
-                    if on and not start then start=j end
-                    if not on and start then strip(start/3,j/3) start=nil end
-                end
-            end
-        end
-        -- Clip crossbars at openings, including arched doorways.
-        for _,h in ipairs({.08,.92}) do
-            local first=nil
-            for i=0,24 do
-                local filled=i<24 and solid(p,(i+.5)/24,h)
-                if filled and not first then first=i end
-                if not filled and first then beam(at(first/24,h),at(i/24,h),detail) first=nil end
-            end
-        end
-        if p.mask==0 then beam(at(.035,.12),at(.96,.88),detail) end
-        local column=doorColumn(p)
-        if column then
-            local a=at(column/3,0)
-            local _,_,f=frame(p)
-            local b=p.closed and at((column+1)/3,0) or add(a,f,S/3)
-            local function door(x,y) return add(mix(a,b,x),up,y*H*2/3) end
-            for i=0,3 do
-                plank(door(i/4,0),door(i/4,1),door((i+1)/4,1),door((i+1)/4,0),seed+i,detail)
-            end
-            beam(door(.04,.09),door(.96,.91),detail)
-            line(door(.85,.46),door(.85,.52),yellow,6)
-        end
-    elseif p.k==4 then
-        local apex=at(.5,.5)
-        local corners={at(0,0),at(1,0),at(1,1),at(0,1)}
-        local count=detail and 6 or 3
-        for i=1,4 do
-            local a,b=corners[i],corners[i%4+1]
-            for j=0,count-1 do
-                local u,v=j/count,(j+1)/count
-                plank(mix(a,apex,u),mix(b,apex,u),mix(b,apex,v),mix(a,apex,v),seed+7*i+j,detail)
-            end
-        end
-        for _,a in ipairs(corners) do beam(a,apex,detail) end
-    else
-        local count=detail and 6 or 3
-        for id=1,4 do
-            if marked(p.mask,id) then continue end
-            local x,y=(id-1)%2/2,floor((id-1)/2)/2
-            local cross=false
-            if p.route then
-                local j=table.find(p.route,id)
-                cross=j~=nil and abs(p.route[j==1 and 2 or j-1]-id)==1
-            end
-            local function tile(u,v)
-                if cross then u,v=v,u end
-                return at(x+u/2,y+v/2,id)
-            end
-            for j=0,count-1 do
-                local u,v=j/count,(j+1)/count
-                plank(tile(0,u),tile(1,u),tile(1,v),tile(0,v),seed+id*7+j,detail)
-            end
-            beam(tile(.045,0),tile(.045,1),detail)
-            if p.k==3 then beam(tile(.955,0),tile(.955,1),detail) end
-        end
-    end
-end
 local function draw(p,preview)
-    if not preview and p~=edit then return timberSurface(p) end
+    if not preview and p~=edit then return end
     local editing=p==edit
     local n=size(p)
     local flat=editing and p.k==4
@@ -524,6 +289,253 @@ local function plans(ped)
     end
 end
 local pieces={}
+-- Static world panels. Only use models the game reports as available, measured
+-- in their own local coordinate system. Never move or freeze the player.
+local models={"prop_am_pallet_01a","prop_am_plywood_01a","prop_am_pallet_02a",
+    "prop_am_pallet_03a","prop_am_pallet_04a","prop_am_pallet_05a","prop_am_wood_planks_01a"}
+local model,loading,choice=nil,nil,0
+local function measure(hash)
+    local low,high=buffer.create(32),buffer.create(32)
+    if not pcall(native,"MISC::GET_MODEL_DIMENSIONS","u64,buf,buf->",hash,low,high) then return end
+    local function boundsVec(b)
+        return vec(buffer.readf32(b,0),buffer.readf32(b,4),buffer.readf32(b,8))
+    end
+    local a,b=boundsVec(low),boundsVec(high)
+    local d=sub(b,a)
+    if not (d.x>=.84 and d.y>=.84 and d.x<=2.56 and d.y<=2.56
+        and d.z>.008 and d.z<.34 and abs(a.x+b.x)<4 and abs(a.y+b.y)<4 and abs(b.z)<1) then return end
+    return {hash=hash,w=d.x,l=d.y,x=(a.x+b.x)/2,y=(a.y+b.y)/2,z=b.z}
+end
+local function loadPanel()
+    if model then return end
+    if loading then
+        loading.time+=1
+        if read("STREAMING::HAS_MODEL_LOADED","u64->b",loading.hash) then
+            model=measure(loading.hash)
+            if model and vise.log then vise.log("SenchBuild panel: "..models[choice].." "..model.w.." x "..model.l) end
+            loading=nil
+        elseif loading.time>180 then loading=nil end
+        return
+    end
+    while choice<#models do
+        choice+=1
+        local hash=vise.mm3_64(models[choice])
+        if read("STREAMING::IS_MODEL_VALID","u64->b",hash) then
+            read("STREAMING::REQUEST_MODEL","u64->",hash)
+            loading={hash=hash,time=0}
+            return
+        end
+    end
+end
+local function centres(length,span)
+    local n=math.ceil(length/span-.0001)
+    local out={}
+    for i=1,n do
+        out[i]=n==1 and 0 or ((i-1)/(n-1)-.5)*(length-span)
+    end
+    return out
+end
+local function layout(p,m)
+    local out={}
+    local function sheet(center,r,pitch,width,length)
+        local f=axes[r%4+1]
+        local across=vec(f.y,-f.x,0)
+        local along=vec(f.x*math.cos(pitch),f.y*math.cos(pitch),math.sin(pitch))
+        local normal=vec(-f.x*math.sin(pitch),-f.y*math.sin(pitch),math.cos(pitch))
+        local origin=add(add(add(center,across,-m.x),along,-m.y),normal,-m.z)
+        for _,v in ipairs(centres(length,m.l)) do
+            for _,u in ipairs(centres(width,m.w)) do
+                local pos=add(add(origin,across,u),along,v)
+                table.insert(out,{pos=pos,yaw=(r%4)*math.pi/2,pitch=pitch,hash=m.hash})
+            end
+        end
+    end
+    local slope=math.atan2(H,S)
+    local diagonal=math.sqrt(S*S+H*H)
+    if p.k==1 then
+        local door=doorColumn(p)
+        if p.mask==0 then
+            sheet(point(p,.5,.5),p.r,math.pi/2,S,H)
+        else
+            for x=0,2 do
+                for y=0,2 do
+                    local u,v=(x+.5)/3,(y+.5)/3
+                    if solid(p,u,v) or (p.closed and door==x and y<2) then
+                        sheet(point(p,u,v),p.r,math.pi/2,S/3,H/3)
+                    end
+                end
+            end
+        end
+    elseif p.k==4 and p.mask==0 then
+        -- Four sloped faces. Narrow each successive row towards the ridge.
+        for r=0,3 do
+            local f=axes[r+1]
+            for _,offset in ipairs(centres(diagonal/2,m.l)) do
+                local t=.25+offset/diagonal
+                local c=add(add(p,f,(t-.5)*S),up,t*H)
+                sheet(c,r,slope,max(m.w,S*(1-2*t)+m.l*math.cos(slope)),m.l)
+            end
+        end
+    elseif not p.route and p.mask==0 then
+        sheet(point(p,.5,.5),p.r,p.k==3 and slope or 0,S,p.k==3 and diagonal or S)
+    else
+        local n=p.k==4 and 4 or 2
+        for j=0,n-1 do
+            for i=0,n-1 do
+                local x,y=(i+.5)/n,(j+.5)/n
+                if not solid(p,x,y) then continue end
+                local id=index(p,x,y)
+                local h=height(p,x,y,id)
+                local dx=height(p,x+.01,y,id)-h
+                local dy=height(p,x,y+.01,id)-h
+                local turn=abs(dx)>abs(dy) and (dx>0 and 3 or 1) or (dy<0 and 2 or 0)
+                local tilt=max(abs(dx),abs(dy))>.001
+                sheet(point(p,x,y,false,id),p.r+turn,tilt and slope or 0,S/n,(tilt and diagonal or S)/n)
+            end
+        end
+    end
+    return out
+end
+-- VISE queues creation without returning a handle. Only claim a fresh
+-- matching object at the exact previously vacant request location.
+local pending,owned={},{}
+local count=0
+local LIMIT=320
+local function matches(h,hash)
+    if type(h)~="string" or not vise.native.handle_valid(h)
+        or not read("ENTITY::DOES_ENTITY_EXIST","h->b",h) then return false end
+    local actual=read("ENTITY::GET_ENTITY_MODEL","h->u64",h)
+    return type(actual)=="string" and string.upper(actual)==string.upper(hash)
+end
+local function locate(t)
+    local a=t.pos
+    for _,flag in ipairs({true,false}) do
+        local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",a.x,a.y,a.z,.095,t.hash,0,flag)
+        if matches(h,t.hash) then return h end
+    end
+end
+local function erase(t)
+    local h=t.handle
+    if h and owned[h]==t then
+        if matches(h,t.hash) then read("OBJECT::DELETE_OBJECT","buf->",buffer.fromstring(h)) end
+        owned[h]=nil
+        t.handle=nil
+    end
+end
+local function release(p)
+    if not p.tiles then return end
+    for _,t in ipairs(p.tiles) do t.cancelled=true erase(t) end
+    count-=#p.tiles
+    p.tiles=nil
+end
+local function rebuild(p,tiles)
+    tiles=tiles or layout(p,model)
+    if #tiles==0 or count+#tiles-#(p.tiles or {})>LIMIT then return false end
+    release(p)
+    p.tiles=tiles
+    p.cursor=1
+    p.remaining=#tiles
+    p.failed=nil
+    count+=#tiles
+    for _,t in ipairs(tiles) do t.piece=p end
+    return true
+end
+local function configure(t,h)
+    local a=t.pos
+    if not pcall(native,"ENTITY::FREEZE_ENTITY_POSITION","h,b->",h,true) then return false end
+    if not pcall(native,"ENTITY::SET_ENTITY_ROTATION","h,v3,i32,b->",h,t.pitch,0,t.yaw,2,true) then return false end
+    if not pcall(native,"ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",h,a.x,a.y,a.z,false,false,false,0) then return false end
+    if not pcall(native,"ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,true,true,false) then return false end
+    return read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",h)~=true
+end
+local function pump()
+    for i=#pending,1,-1 do
+        local t=pending[i]
+        t.age+=1
+        local h=locate(t)
+        if h and not owned[h] then
+            owned[h]=t
+            t.handle=h
+            if t.cancelled then erase(t)
+            elseif configure(t,h) then t.piece.remaining-=1
+            else t.piece.failed="Collision failed" end
+            table.remove(pending,i)
+        elseif t.age>300 then
+            if not t.cancelled then t.piece.failed="Spawn timeout" end
+            table.remove(pending,i)
+        end
+    end
+    local budget=3
+    for _,p in ipairs(pieces) do
+        while p.tiles and not p.failed and p.cursor<=#p.tiles do
+            if budget==0 or #pending>=8 then return end
+            local t=p.tiles[p.cursor]
+            local a=t.pos
+            if locate(t) then
+                t.busy=(t.busy or 0)+1
+                if t.busy>30 then p.failed="Blocked spawn" end
+                return
+            end
+            local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,false)
+            if ok~=1 then
+                t.tries=(t.tries or 0)+1
+                if t.tries>30 then p.failed="Spawn unavailable" end
+                return
+            end
+            t.age=0
+            table.insert(pending,t)
+            p.cursor+=1
+            budget-=1
+        end
+    end
+end
+if vise.on_unload then
+    vise.on_unload(function()
+        for _,p in ipairs(pieces) do release(p) end
+    end)
+end
+-- The high end of a routed ramp follows its last run, including U turns.
+local function lip(p)
+    local r=p.r
+    if p.route then
+        local n=#p.route
+        local d=p.route[n]-p.route[n-1]
+        r=(r+(d==1 and 3 or d==-1 and 1 or d==2 and 0 or 2))%4
+    end
+    return add(add(p,axes[r+1],S/2),up,H),r
+end
+local function attach(p,k,r,over)
+    local edge,dir=lip(p)
+    local spot=edge
+    if k~=1 then spot=add(edge,axes[dir+1],over and -S/2 or S/2) end
+    local q=candidate(spot,k,k==1 and dir or r,edge.z)
+    q.z=p.z+H
+    return q
+end
+local function snapRamp(a,ray,heading,hit,k,r,over)
+    local best,score=nil,0
+    for _,p in ipairs(pieces) do
+        if p.k~=3 then continue end
+        local edge,dir=lip(p)
+        local d=sub(edge,a)
+        if dot(d,d)>100 then continue end
+        local x,y=coords(p,a)
+        local onRamp=x>=-.08 and x<=1.08 and y>=-.08 and y<=1.08 and
+            abs(a.z-p.z-H*height(p,math.clamp(x,0,.999),math.clamp(y,0,.999)))<1.6
+        local v=sub(edge,cam)
+        local along=dot(v,ray)
+        local miss=sub(v,vec(ray.x*along,ray.y*along,ray.z*along))
+        local distance=dot(miss,miss)
+        local direct=hit==p and dot(sub(add(cam,ray,aim(p,cam,ray,false) or 0),edge),axes[dir+1])> -S*.45
+        if direct or (along>0 and distance<5 and dot(heading,axes[dir+1])>.35)
+            or (onRamp and dot(heading,axes[dir+1])>.5) then
+            local weight=(direct and 1000 or onRamp and 500 or 200)-distance
+            if weight>score then best,score=p,weight end
+        end
+    end
+    if best then return attach(best,k,r,over) end
+end
+
 local function terrain(x,y,z)
     local out=buffer.create(4)
     if read("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD","v3,buf,buf->b",x,y,z+1.35,out,buffer.create(16)) then
@@ -611,19 +623,20 @@ local function collapse()
     if lost>0 then
         occupied={}
         for i=#pieces,1,-1 do
-            if live[pieces[i]] then register(pieces[i]) else table.remove(pieces,i) end
+            if live[pieces[i]] then register(pieces[i]) else release(pieces[i]) table.remove(pieces,i) end
         end
     end
     return lost
 end
 local function destroy(i)
+    release(pieces[i])
     table.remove(pieces,i)
     return collapse()
 end
 
-local active,physics=false,true
+local active,over=false,false
 local kind,turn,level,base=1,0,0,nil
-local previous,lastPed,waitRelease
+local waitRelease
 local function down(k)
     local key=vise.input.is_key_down
     return key(k) or (k==1 and key(77)) or (k==2 and key(78))
@@ -667,11 +680,17 @@ local function finish()
         draft=#route>0 and routeMask(route) or 0
     end
     if valid(edit,draft) then
+        local prior=table.clone(edit)
         edit.mask=draft
         edit.closed=doorColumn(edit)~=nil
         if edit.k==3 then
             edit.route=#route>0 and table.clone(route) or nil
             edit.r=rotation
+        end
+        if not rebuild(edit) then
+            edit.mask,edit.closed,edit.route,edit.r=prior.mask,prior.closed,prior.route,prior.r
+            status="Panel limit"
+            return
         end
         joints(edit)
         report(collapse())
@@ -736,10 +755,22 @@ local function tick()
         edit=nil
         paint=nil
     end
+    if active and not model then loadPanel() end
+    pump()
+    for i=#pieces,1,-1 do
+        local p=pieces[i]
+        if p and p.failed then
+            notice,ttl=p.failed,180
+            if vise.log then vise.log("SenchBuild: "..notice) end
+            destroy(i)
+            if edit and not table.find(pieces,edit) then edit=nil end
+            waitRelease=true
+            break
+        end
+    end
     if not active and #pieces==0 and ready and hint==0 then return end
     local ped=read("PLAYER::PLAYER_PED_ID","->h")
     if not ped or not vise.native.handle_valid(ped) or read("PED::IS_PED_IN_ANY_VEHICLE","h,b,b,b->b",ped,true,false,false) then
-        previous=nil
         return
     end
     if not ready then ready=true hint=300 end
@@ -757,12 +788,10 @@ local function tick()
     forward=add(add(vec(0,0,0),flat,math.cos(pitch)),up,math.sin(pitch))
     top=add(add(vec(0,0,0),up,math.cos(pitch)),flat,-math.sin(pitch))
     if not base then base=terrain(a.x,a.y,a.z) or a.z end
-    if active and pressed(79) then physics=not physics end
-    local visible={}
+    if active and pressed(48) then over=not over end
     local nearest,target=19,nil
     local door,range=nil,3.8
-    local fixed=a
-    local canMove=physics and lastPed==ped and previous and dot(sub(a,previous),sub(a,previous))<1
+    local building=0
     for idx,p in ipairs(pieces) do
         local delta=sub(a,p)
         local dist=dot(delta,delta)
@@ -774,36 +803,20 @@ local function tick()
                 if distance<range then door,range=p,distance end
             end
         end
-        if dist<36 and canMove then fixed=resolve(p,previous,fixed) end
+        building+=p.remaining or 0
         if dist<900 then
-            if p~=edit and dot(sub(p,cam),forward)>-5 then
-                table.insert(visible,{piece=p,distance=dist})
-            end
             local t=aim(p,cam,forward,false)
             if t and t<nearest then nearest,target=t,idx end
         end
     end
-    table.sort(visible,function(l,r) return l.distance<r.distance end)
-    pageBudget=720
-    local batches={}
-    for _,item in ipairs(visible) do
-        if #lines>=12000 then break end
-        local first=#lines+1
-        draw(item.piece,nil)
-        table.insert(batches,{first,#lines})
+    if pressed(85) and door and not edit and model then
+        door.closed=not door.closed
+        if not rebuild(door) then door.closed=not door.closed end
     end
-    local ordered={}
-    for i=#batches,1,-1 do
-        local batch=batches[i]
-        for j=batch[1],batch[2] do table.insert(ordered,lines[j]) end
-    end
-    lines=ordered
-    if fixed~=a then
-        read("ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",ped,fixed.x,fixed.y,fixed.z,false,false,false,0)
-    end
-    previous,lastPed=fixed,ped
-    if pressed(85) and door then door.closed=not door.closed end
     if not active then return end
+    if building>0 then status="Building "..building end
+    if not model then status=loading and "Loading wood" or "No panel - O retry" end
+    if pressed(79) and not model then choice=0 loading=nil end
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
     plans(ped)
     local click,reset,e=pressed(1),pressed(2),pressed(84)
@@ -852,71 +865,40 @@ local function tick()
         local t=(z-cam.z)/forward.z
         if t>0 and t<13 then spot=add(cam,forward,t) end
     end
-    -- Continue from the far lip of a ramp without manually changing floors.
-    if target and level==0 and kind~=1 and pitch>-.43 then
-        local p=pieces[target]
-        if p.k==3 and not p.route then
-            local _,v=coords(p,add(cam,forward,nearest))
-            if v>.66 then
-                spot=point(p,.5,1.5,true)
-                z=p.z+H
-            end
-        end
-    end
-    local ghost=candidate(spot,kind,r,z)
+    local ghost=level==0 and snapRamp(a,forward,flat,pieces[target],kind,r,over) or nil
+    if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) end
     age+=1
     if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or age>45 then
         joints(ghost)
         previewPiece,age=ghost,0
     else ghost=previewPiece end
     local reason
-    if #pieces>=192 then reason="Limit"
+    if not model then reason=status
+    elseif #pieces>=192 then reason="Limit"
     elseif not supported(ghost) then reason="No support" end
     for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
     drawGrid(a,z,ghost,not reason)
     draw(ghost,reason and red or cyan)
-    if reason and ttl<=0 then status=reason end
+    if reason and ttl<=0 and building==0 then status=reason end
     if down(1) and not waitRelease and not reason then
+        if not rebuild(ghost) then status="Panel limit" return end
         table.insert(pieces,ghost)
         register(ghost)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.5 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.6 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
-    -- Probe progressively so a missing pack never hides procedural walls.
-    if ready and loaded<72 and attempts<180 and type(ui.draw_image)=="function" then
-        for _=1,3 do
-            local ok,drawn=pcall(ui.draw_image,pages[loaded+1],0,0,1,1,1,1,1,0)
-            if not ok or not drawn then attempts+=1 break end
-            loaded+=1
-            if loaded==72 then
-                if vise.log then vise.log("SenchBuild: wall texture ready") end
-                break
-            end
-        end
-    end
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.5 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.6 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
-    screenHeight=h
     for _,l in ipairs(lines) do
         local c=l[5]
-        if l[6]==0 then
-            local x,y=math.floor(w*.5+h*l[1]),math.floor(h*(.5+l[2]))
-            local width=math.ceil(w*.5+h*l[3])-x
-            local heightPx=math.ceil(h*(.5+l[4]))-y
-            if width>0 and heightPx>0 and not ui.draw_image(c,x,y,width,heightPx,1,1,1,1) then
-                loaded,attempts=0,0
-                ui.draw_rect(x,y,width,heightPx,.53,.4,.29,1,0)
-            end
-        else
-            ui.draw_line(w*.5+h*l[1],h*(.5+l[2]),w*.5+h*l[3],h*(.5+l[4]),c[1],c[2],c[3],c[4],l[6])
-        end
+        ui.draw_line(w*.5+h*l[1],h*(.5+l[2]),w*.5+h*l[3],h*(.5+l[4]),c[1],c[2],c[3],c[4],l[6])
     end
     if not active then return end
     local x,y=w*.5,h*.5
@@ -924,8 +906,8 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,510,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("%s   /   %s   %d/192    O Walk: %s    %s",
-        loaded==72 and "WOOD HD" or "WOOD",edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
+    ui.draw_text(42,h-118,string.format("3D  %s  %d/320   0: %s    %s",
+        edit and "EDIT" or names[kind],count,over and "OVER" or "AHEAD",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
     ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door",level),.7,.8,.93,1)
