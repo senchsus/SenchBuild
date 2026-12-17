@@ -43,6 +43,11 @@ frameKeys(90)
 frameKeys()
 assert(model)
 assert(active and draws>0)
+for i=1,10 do frameKeys() end
+assert(#toolsHeld==2)
+for i,t in ipairs(toolsHeld) do
+    assert(fake[t.handle].bone==4+i and not fake[t.handle].collision)
+end
 frameKeys(77)
 frameKeys(77)
 assert(#pieces==1 and pieces[1].y==5)
@@ -176,7 +181,8 @@ assert(#pieces==0)
 print("Door, templates and floating placement checks passed")
 
 
-for _=1,20 do pump() end
+frameKeys(90)
+for _=1,60 do pump() end
 assert(count==0 and not next(fake))
 for r=0,3 do
     for _,path in ipairs({{}, {1,3},{1,3,4},{2,4,3,1}}) do
@@ -205,7 +211,7 @@ assert(rebuild(p))
 for _=1,40 do pump() end
 assert(p.remaining==0 and count>0)
 for h,t in pairs(fake) do
-    assert(t.locked and t.collision)
+    assert(t.locked and t.collision and t.frag==false and t.damage==false)
     close(t.pitch,math.atan2(H,S))
     close(t.z+model.z*math.cos(t.pitch),(t.y-model.z*math.sin(t.pitch))*H/S)
 end
@@ -218,7 +224,7 @@ local cone=place(2,7,4,0,H)
 assert(rebuild(cone))
 local wall=place(2,5,1,0,H)
 assert(rebuild(wall))
-for _=1,100 do pump() end
+for _=1,400 do pump() end
 for _,q in ipairs({deck,cone,wall}) do
     local t=q.tiles[q.cursor]
     if t and q.failed then
@@ -227,7 +233,9 @@ for _,q in ipairs({deck,cone,wall}) do
     end
     assert(q.remaining==0,("kind %d: %s (%d missing)"):format(q.k,q.failed or "not finished",q.remaining))
 end
-assert(destroy(1)==3 and not next(fake) and count==0)
+assert(destroy(1)==3 and count==0)
+for _=1,80 do pump() end
+assert(not next(fake))
 local last=place(2,2,3,0,0)
 assert(rebuild(last))
 pump()
@@ -241,7 +249,7 @@ local function settle()
     for _,q in ipairs(pieces) do assert(not q.failed and q.remaining==0,q.failed or "incomplete") end
 end
 local center=vec(-2.5,-2.5,0)
-frameKeys(36)
+frameKeys(90,36)
 frameKeys(80,188,190)
 assert(#pieces==0 and count==0)
 frameKeys()
@@ -260,7 +268,33 @@ assert(prior.remaining==1)
 settle()
 assert(count==saved and not owned[gone])
 frameKeys(56)
-assert(#pieces==0 and count==0 and not next(fake))
 frameKeys(189)
-assert(not showGrid)
+assert(showGrid)
+frameKeys(90)
+for i=1,80 do pump() end
+assert(#pieces==0 and count==0 and not next(fake))
 print("Manual placement, undo, inactive shortcuts, snapping and repair passed")
+
+local rampTest=place(2,2,3,0,0)
+local cap=snapRamp(vec(2.5,1,0),vec(0,.96,.28),axes[1],rampTest,2,0,false)
+assert(cap and cap.y==2.5 and cap.z==H)
+joints(cap)
+assert(not cap.root and supported(cap))
+lines={}
+drawGrid(cap,true,false)
+assert(#lines<=9)
+local chain={rampTest}
+for i=1,3 do table.insert(chain,place(2,2+S*i,3,0,H*i)) end
+for _,q in ipairs(chain) do assert(rebuild(q) and #q.tiles<=12) end
+local lastSpawn=-10
+for frame=1,240 do
+    local prev=serial
+    pump()
+    assert(#pending<=1 and serial-prev<=1)
+    if serial~=prev then assert(frame-lastSpawn>=3) lastSpawn=frame end
+end
+for _,q in ipairs(chain) do assert(q.remaining==0 and not q.failed) end
+assert(destroy(1)==3)
+for i=1,60 do pump() end
+assert(not next(fake))
+print("Four ramps, bounded native calls, canopy support and compact preview passed")

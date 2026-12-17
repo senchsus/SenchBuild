@@ -229,70 +229,24 @@ local function panel(a,b,c,d,color,fill,count,width)
     line(d,a,color,2)
 end
 local edit,draft,hover,paint,route,rotation
-local function triangle(a,b,c,col,fill)
-    for i=1,14 do
-        line(add(a,sub(b,a),i/14),add(a,sub(c,a),i/14),fill,3)
-    end
-    line(a,b,col,2) line(b,c,col,2) line(c,a,col,2)
-end
-local function draw(p,preview)
-    if not preview and p~=edit then return end
-    local editing=p==edit
+local function draw(p)
+    if p~=edit then return end
     local n=size(p)
-    local flat=editing and p.k==4
-    local function at(x,y,id) return point(p,x/n,y/n,flat,id) end
-    if not editing and p.k==4 then
-        local mid=at(1,1)
-        local corners={at(0,0),at(2,0),at(2,2),at(0,2)}
-        for j=1,4 do
-            triangle(mid,corners[j],corners[j%4+1],preview,blue)
-        end
-        return
-    end
+    local function at(x,y) return point(p,x/n,y/n,p.k==4) end
     for j=0,n-1 do
         for i=0,n-1 do
             local id=1+j*n+i
-            if editing or p.k==4 or not marked(p.mask,id) then
-                local a,b,c,d=at(i,j,id),at(i+1,j,id),at(i+1,j+1,id),at(i,j+1,id)
-                local col=preview
-                local fill=blue
-                if editing then
-                    col=hover==id and yellow or white
-                    fill=(p.k==3 and table.find(route,id)) and yellow or marked(draft,id) and {.65,.7,.76,.9} or blue
-                end
-                panel(a,b,c,d,col,fill,editing and 24 or 7,editing and 5 or 3)
-                if editing and marked(draft,id) then
-                    line(a,c,white)
-                    line(b,d,white)
-                elseif not editing and p.k==1 then line(a,c,col,3) end
-            end
+            local a,b,c,d=at(i,j),at(i+1,j),at(i+1,j+1),at(i,j+1)
+            local fill=(p.k==3 and table.find(route,id)) and yellow or marked(draft,id) and {.65,.7,.76,.9} or blue
+            panel(a,b,c,d,hover==id and yellow or white,fill,12,2)
+            if marked(draft,id) then line(a,c,white) line(b,d,white) end
         end
-    end
-end
-local function plans(ped)
-    local a=hand(ped,"SKEL_L_Hand")
-    local b=hand(ped,"SKEL_R_Hand")
-    if a then
-        local function paper(x,y) return add(add(a,right,x*.43),top,y*.31) end
-        panel(a,paper(1,0),paper(1,1),paper(0,1),white,blue,32,3)
-        for i=1,2 do
-            line(paper(i/3,0),paper(i/3,1),white,1)
-            line(paper(0,i/3),paper(1,i/3),white,1)
-        end
-        line(paper(.1,.2),paper(.5,.8),white)
-        line(paper(.5,.8),paper(.9,.2),white)
-    end
-    if b then
-        local tip=add(add(b,right,-.12),top,.15)
-        line(b,tip,yellow,4)
-        line(tip,add(tip,top,.03),white,2)
     end
 end
 local pieces={}
 -- Static world panels. Only use models the game reports as available, measured
 -- in their own local coordinate system. Never move or freeze the player.
-local models={"prop_am_pallet_01a","prop_am_plywood_01a","prop_am_pallet_02a",
-    "prop_am_pallet_03a","prop_am_pallet_04a","prop_am_pallet_05a","prop_am_wood_planks_01a"}
+local models={"prop_am_plywood_01a","prop_am_scaffold_platform_01b","prop_am_wood_planks_01a","prop_am_pallet_01a"}
 local model,loading,choice=nil,nil,0
 local function measure(hash)
     local low,high=buffer.create(32),buffer.create(32)
@@ -302,7 +256,7 @@ local function measure(hash)
     end
     local a,b=boundsVec(low),boundsVec(high)
     local d=sub(b,a)
-    if not (d.x>=.84 and d.y>=.84 and d.x<=2.56 and d.y<=2.56
+    if not (d.x>=.84 and d.y>=.84 and d.x<=3.5 and d.y<=3.5
         and d.z>.008 and d.z<.34 and abs(a.x+b.x)<4 and abs(a.y+b.y)<4 and abs(b.z)<1) then return end
     return {hash=hash,w=d.x,l=d.y,x=(a.x+b.x)/2,y=(a.y+b.y)/2,z=b.z}
 end
@@ -312,6 +266,11 @@ local function loadPanel()
         loading.time+=1
         if read("STREAMING::HAS_MODEL_LOADED","u64->b",loading.hash) then
             model=measure(loading.hash)
+            if model then
+                local short,long=min(model.w,model.l),max(model.w,model.l)
+                S=long>=1.8 and min(5,2*long,4*short) or min(3.9,3*short)
+                H=S*.72
+            end
             if model and vise.log then vise.log("SenchBuild panel: "..models[choice].." "..model.w.." x "..model.l) end
             loading=nil
         elseif loading.time>180 then loading=nil end
@@ -400,7 +359,8 @@ end
 -- matching object at the exact previously vacant request location.
 local pending,owned={},{}
 local count=0
-local LIMIT=320
+local LIMIT=120
+local retire={}
 local function matches(h,hash)
     if type(h)~="string" or not vise.native.handle_valid(h)
         or not read("ENTITY::DOES_ENTITY_EXIST","h->b",h) then return false end
@@ -424,13 +384,13 @@ local function erase(t)
 end
 local function release(p)
     if not p.tiles then return end
-    for _,t in ipairs(p.tiles) do t.cancelled=true erase(t) end
+    for _,t in ipairs(p.tiles) do t.cancelled=true if t.handle then table.insert(retire,t) end end
     count-=#p.tiles
     p.tiles=nil
 end
 local function rebuild(p,tiles)
     tiles=tiles or layout(p,model)
-    if #tiles==0 or count+#tiles-#(p.tiles or {})>LIMIT then return false end
+    if #tiles==0 or count+#retire+#tiles-#(p.tiles or {})>LIMIT then return false end
     release(p)
     p.tiles=tiles
     p.cursor=1
@@ -442,6 +402,9 @@ local function rebuild(p,tiles)
 end
 local function configure(t,h)
     local a=t.pos
+    read("ENTITY::SET_ENTITY_INVINCIBLE","h,b->",h,true)
+    read("OBJECT::_SET_OBJECT_ENABLE_DAMAGE","h,b->",h,false)
+    read("OBJECT::_SET_OBJECT_ENABLE_FRAGMENT_BREAKING","h,b->",h,false)
     if not pcall(native,"ENTITY::FREEZE_ENTITY_POSITION","h,b->",h,true) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_ROTATION","h,v3,i32,b->",h,t.pitch,0,t.yaw,2,true) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",h,a.x,a.y,a.z,false,false,false,0) then return false end
@@ -451,7 +414,7 @@ end
 -- Audit one nearby panel per tick. A streamed-out handle is never reused.
 local auditIndex=0
 local function audit(a)
-    if #pieces==0 or #pending>=8 then return end
+    if #pieces==0 or #pending>=1 then return end
     auditIndex=auditIndex%#pieces+1
     local p=pieces[auditIndex]
     if not p.tiles or p.remaining~=0 or p.failed then return end
@@ -474,32 +437,105 @@ local function audit(a)
     p.cursor=#p.tiles
     p.remaining=1
 end
+-- Hand props share the world spawn budget. A cancelled request can still
+-- arrive later, so let the pump discard its own late result.
+local toolsHeld={}
+local handPed
+local handSpecs={
+    {"SKEL_L_Hand",{"prop_am_ped_clipboard_01a","prop_am_clipboard_01a"},.08,.025,-.025,-.4,0,1.55},
+    {"SKEL_R_Hand",{"prop_am_pencil_01a"},.045,.012,-.01,0,1.1,.35},
+}
+local function clearHands()
+    for _,t in ipairs(toolsHeld) do
+        t.cancelled=true
+        if t.handle and matches(t.handle,t.hash) then
+            read("ENTITY::DETACH_ENTITY","h,b,b->",t.handle,false,false)
+        end
+        erase(t)
+    end
+    toolsHeld={}
+    handPed=nil
+end
+local function plans(ped)
+    if handPed==ped then return end
+    clearHands()
+    handPed=ped
+    for _,spec in ipairs(handSpecs) do
+        local bone=read("PED::GET_PED_BONE_INDEX","h,u32->i32",ped,vise.joaat(spec[1]))
+        if not bone or bone<0 then continue end
+        for _,name in ipairs(spec[2]) do
+            local hash=vise.mm3_64(name)
+            if read("STREAMING::IS_MODEL_VALID","u64->b",hash) then
+                table.insert(toolsHeld,{spec=spec,hash=hash,bone=bone,ped=ped})
+                break
+            end
+        end
+    end
+end
+local function mount(t,h)
+    local s=t.spec
+    read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,false,false,false)
+    return pcall(native,"ENTITY::ATTACH_ENTITY_TO_ENTITY","h,h,i32,v3,v3,b,b,b,b,i32->",
+        h,t.ped,t.bone,s[3],s[4],s[5],s[6],s[7],s[8],false,false,false,false,2)
+end
+local function requestHand()
+    for _,t in ipairs(toolsHeld) do
+        if t.sent then continue end
+        local at=hand(t.ped,t.spec[1])
+        if not at then t.sent=true continue end
+        t.request=at
+        if locate(t) then t.sent=true continue end
+        local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,at.x,at.y,at.z,false)
+        if ok==1 then
+            t.sent=true
+            t.age=0
+            table.insert(pending,t)
+        else
+            t.tries=(t.tries or 0)+1
+            if t.tries>=3 then t.sent=true end
+        end
+        return true
+    end
+    return false
+end
+local cooldown=0
 local function pump()
+    cooldown=max(0,cooldown-1)
+    if #retire>0 then
+        for _=1,min(2,#retire) do erase(table.remove(retire)) end
+        return
+    end
     for i=#pending,1,-1 do
         local t=pending[i]
         t.age+=1
+        if t.age>5 and t.age%4~=0 then continue end
         local h=locate(t)
         if h and not owned[h] then
             owned[h]=t
             t.handle=h
             if t.cancelled then erase(t)
+            elseif t.spec then
+                if not mount(t,h) then erase(t) end
             elseif configure(t,h) then t.piece.remaining-=1
             else t.piece.failed="Collision failed" end
             table.remove(pending,i)
-        elseif t.age>300 then
-            if not t.cancelled then t.piece.failed="Spawn timeout" end
+        elseif t.age>=(t.spec and 44 or 144) then
+            if not t.cancelled and t.piece then t.piece.failed="Spawn timeout" end
             table.remove(pending,i)
         end
     end
-    local budget=3
+    if cooldown>0 or #pending>0 then return end
+    cooldown=3
+    if requestHand() then return end
+    local budget=1
     for _,p in ipairs(pieces) do
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
-            if budget==0 or #pending>=8 then return end
+            if budget==0 or #pending>=1 then return end
             local t=p.tiles[p.cursor]
             -- Adjacent faces can have nearly identical origins. Reserve a
             -- vacant point before dispatch and move only the returned prop.
             local a
-            for offset=0,8 do
+            for offset=0,2 do
                 t.request=add(t.pos,up,.24*offset)
                 local busy=false
                 for _,other in ipairs(pending) do
@@ -524,7 +560,9 @@ local function pump()
 end
 if vise.on_unload then
     vise.on_unload(function()
+        clearHands()
         for _,p in ipairs(pieces) do release(p) end
+        for _,t in ipairs(retire) do erase(t) end
     end)
 end
 -- The high end of a routed ramp follows its last run, including U turns.
@@ -543,6 +581,7 @@ local function attach(p,k,r,over)
     if k~=1 then spot=add(edge,axes[dir+1],over and -S/2 or S/2) end
     local q=candidate(spot,k,k==1 and dir or r,edge.z)
     q.z=p.z+H
+    q.edge,q.direction=edge,dir
     return q
 end
 local function snapRamp(a,ray,heading,hit,k,r,over)
@@ -558,15 +597,27 @@ local function snapRamp(a,ray,heading,hit,k,r,over)
         local v=sub(edge,cam)
         local along=dot(v,ray)
         local miss=sub(v,vec(ray.x*along,ray.y*along,ray.z*along))
+        -- Aim anywhere along the lip, not just at its centre.
+        local f=axes[dir+1]
+        local side=vec(f.y,-f.x,0)
+        miss=add(miss,side,-math.clamp(dot(miss,side),-S/2,S/2))
         local distance=dot(miss,miss)
         local direct=hit==p and dot(sub(add(cam,ray,aim(p,cam,ray,false) or 0),edge),axes[dir+1])> -S*.45
-        if direct or (along>0 and distance<5 and dot(heading,axes[dir+1])>.35)
+        if direct or (along>0 and distance<3.6 and dot(heading,f)>-.12 and ray.z>-.72)
             or (onRamp and dot(heading,axes[dir+1])>.5) then
             local weight=(direct and 1000 or onRamp and 500 or 200)-distance
             if weight>score then best,score=p,weight end
         end
     end
-    if best then return attach(best,k,r,over) end
+    if best then
+        local _,dir=lip(best)
+        local beyond=attach(best,k,r,false)
+        local above=attach(best,k,r,true)
+        if k==1 then return beyond end
+        -- Looking up from underneath favours a canopy. 0 flips the choice.
+        local canopy=k~=3 and ray.z>.22 and a.z<best.z+H*.7
+        return canopy~=over and above or beyond
+    end
 end
 
 local function terrain(x,y,z)
@@ -603,9 +654,10 @@ local function joints(p)
     end
     p.keys=keys
     p.root=false
+    if p.edge then return end
     -- Limit native calls on a failed ground search. Preserve earlier probes on edits.
     p.probes=p.probes or {}
-    for j=1,#low,max(1,math.ceil(#low/12)) do
+    for j=1,#low,max(1,math.ceil(#low/4)) do
         local a=low[j]
         local key=string.format("%.3f/%.3f",a.x,a.y)
         local g=p.probes[key] or terrain(a.x,a.y,p.z)
@@ -682,9 +734,10 @@ local function deckSnap(a,r,k,pitch)
     end
 end
 local active,over=false,false
+local edgeLabel='AUTO'
 local kind,turn,level,base=1,0,0,nil
 local waitRelease
-local showGrid=true
+local showGrid=false
 local function down(k)
     local key=vise.input.is_key_down
     return key(k) or (k==1 and key(77)) or (k==2 and key(78))
@@ -749,49 +802,30 @@ local function finish()
     end
 end
 -- Terrain samples are cached only for the current neighbourhood.
-local patch,ox,oy,oz={},nil,nil,nil
 local previewPiece,age=nil,0
-local function drawGrid(a,z,ghost,allowed)
-    local x,y=snap(a.x,S),snap(a.y,S)
-    if x~=ox or y~=oy or z~=oz then
-        patch,ox,oy,oz={},x,y,z
-    end
-    local probes=6
-    local function node(i,j)
-        local k=i*32+j
-        if not patch[k] and probes>0 then
-            local u,v=x+i*S,y+j*S
-            local g=terrain(u,v,z)
-            patch[k]=vec(u,v,(g and abs(g-z)<1.25 and g or z)+.045)
-            probes-=1
-        end
-        return patch[k] or vec(x+i*S,y+j*S,z+.045)
-    end
-    for ring=0,4 do
-        for i=-ring,ring do
-            for j=-ring,ring do
-                if max(abs(i),abs(j))==ring then
-                    local col={.24,.81,1,.48-ring*.085}
-                    local v=node(i,j)
-                    if i<4 then line(v,node(i+1,j),col,1.3) end
-                    if j<4 then line(v,node(i,j+1),col,1.3) end
-                end
-            end
-        end
-    end
-    local col=allowed and cyan or red
-    local corners={point(ghost,0,0,true),point(ghost,1,0,true),point(ghost,1,1,true),point(ghost,0,1,true)}
-    for j,v in ipairs(corners) do
+local function drawGrid(p,allowed,extra)
+    local color=allowed and cyan or red
+    local corners={point(p,0,0),point(p,1,0),point(p,1,1),point(p,0,1)}
+    for j,a in ipairs(corners) do
         local b=corners[j%4+1]
-        line(v,b,col,3)
-        line(v,add(v,sub(b,v),.1),white,5)
-        if ghost.k~=1 then line(v,add(v,up,H),grid,1) end
+        line(a,b,color,1.8)
+        line(a,add(a,sub(b,a),.08),color,3.8)
+        if p.k==4 then line(a,point(p,.5,.5),color,1.4) end
     end
-    if ghost.k==3 then
-        local tip=point(ghost,.5,.8)
-        line(point(ghost,.5,.2),tip,white,4)
-        line(point(ghost,.35,.64),tip,white,4)
-        line(point(ghost,.65,.64),tip,white,4)
+    if extra then
+        line(point(p,.5,0),point(p,.5,1),grid,1)
+        line(point(p,0,.5),point(p,1,.5),grid,1)
+    end
+    if p.k==3 then
+        local tip=point(p,.5,.72)
+        line(point(p,.5,.32),tip,color,2)
+        line(point(p,.39,.59),tip,color,2)
+        line(point(p,.61,.59),tip,color,2)
+    end
+    if p.edge then
+        local f=axes[p.direction+1]
+        local side=vec(f.y,-f.x,0)
+        line(add(p.edge,side,-S*.48),add(p.edge,side,S*.48),allowed and yellow or red,3)
     end
 end
 local function tick()
@@ -800,6 +834,7 @@ local function tick()
     status=ttl>0 and notice or ""
     if pressed(90) then
         active=not active
+        if not active then clearHands() end
         edit=nil
         paint=nil
     end
@@ -819,6 +854,7 @@ local function tick()
     if not active and #pieces==0 and ready and hint==0 then return end
     local ped=read("PLAYER::PLAYER_PED_ID","->h")
     if not ped or not vise.native.handle_valid(ped) or read("PED::IS_PED_IN_ANY_VEHICLE","h,b,b,b->b",ped,true,false,false) then
+        if handPed then clearHands() end
         return
     end
     if not ready then ready=true hint=300 end
@@ -918,34 +954,42 @@ local function tick()
     local ghost=level==0 and snapRamp(a,forward,flat,pieces[target],kind,r,over) or nil
     if not ghost and level==0 then ghost=deckSnap(a,r,kind,pitch) end
     if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) end
+    if ghost.edge then
+        local step=dot(sub(ghost,ghost.edge),axes[ghost.direction+1])
+        edgeLabel=kind==1 and "LIP" or step<0 and "OVER" or "AHEAD"
+    else edgeLabel=over and "FLIP" or "AUTO" end
     age+=1
-    if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or age>45 then
+    if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or ghost.direction~=previewPiece.direction or age>90 then
         joints(ghost)
         previewPiece,age=ghost,0
     else ghost=previewPiece end
     local reason
     if not model then reason=status
+    elseif building>=40 or #retire>10 then reason="Wait"
     elseif #pieces>=192 then reason="Limit"
     elseif not supported(ghost) then reason="No support" end
     for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
     if reason~="Occupied" then
-        if showGrid then drawGrid(a,z,ghost,not reason) end
-        draw(ghost,reason and red or cyan)
+        drawGrid(ghost,not reason,showGrid)
     end
-    if reason and ttl<=0 and building==0 then status=reason end
+    if ttl<=0 then
+        if reason and building==0 then status=reason
+        elseif ghost.edge then status=(building>0 and ("Build "..building.."  ") or "").."Edge locked" end
+    end
+    if reason=="Wait" and down(1) then waitRelease=true end
     if down(1) and not waitRelease and not reason then
-        if not rebuild(ghost) then status="Panel limit" return end
+        if not rebuild(ghost) then status="Panel limit" waitRelease=true return end
         table.insert(pieces,ghost)
         register(ghost)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.7 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.8 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.7 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.8 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
@@ -959,8 +1003,8 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,536,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("3D  %s  %d/320   0: %s    %s",
-        edit and "EDIT" or names[kind],count,over and "OVER" or "AHEAD",status),.4,.88,1,1)
+    ui.draw_text(42,h-118,string.format("3D  %s  %d/120   0: %s    %s",
+        edit and "EDIT" or names[kind],count,edgeLabel,status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
     ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door   - Grid",level),.7,.8,.93,1)

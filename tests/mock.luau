@@ -9,15 +9,15 @@ local unload
 local vise={
     on_unload=function(fn) unload=fn end,
     mm3_64=function(s) return s end,
-    on_tick=noop,joaat=noop,
+    on_tick=noop,joaat=function(s) return s end,
     input={is_key_down=function(k) return keys[k]==true end},
     ui={on_hud=function(fn) hud=fn end,viewport_size=function() return 1920,1080 end,
         draw_line=function() draws+=1 end,draw_rect=noop,draw_text=noop},
     native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out)
         if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
         if name=="MISC::GET_MODEL_DIMENSIONS" then
-            buffer.writef32(y,0,-.55) buffer.writef32(y,4,-.6)
-            buffer.writef32(z,0,.55) buffer.writef32(z,4,.6) buffer.writef32(z,8,.13)
+            buffer.writef32(y,0,-.625) buffer.writef32(y,4,-1.25)
+            buffer.writef32(z,0,.625) buffer.writef32(z,4,1.25) buffer.writef32(z,8,.13)
             return
         end
         if name=="VISE::_CREATE_OBJECT" then
@@ -33,6 +33,9 @@ local vise={
         end
         if name=="ENTITY::DOES_ENTITY_EXIST" then return fake[x]~=nil end
         if name=="ENTITY::GET_ENTITY_MODEL" then return fake[x].model end
+        if name=="ENTITY::ATTACH_ENTITY_TO_ENTITY" then fake[x].bone=z end
+        if name=="OBJECT::_SET_OBJECT_ENABLE_FRAGMENT_BREAKING" then fake[x].frag=y end
+        if name=="OBJECT::_SET_OBJECT_ENABLE_DAMAGE" then fake[x].damage=y end
         if name=="ENTITY::SET_ENTITY_ROTATION" then fake[x].pitch=y end
         if name=="ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then
             assert(fake[x],"player moved")
@@ -47,7 +50,7 @@ local vise={
         if name=="ENTITY::GET_ENTITY_COORDS" then return 2.5,1,0 end
         if name=="CAMERA::GET_GAMEPLAY_CAM_COORD" then return cx,cy,cz end
         if name=="CAMERA::GET_GAMEPLAY_CAM_ROT" then return 0,0,0 end
-        if name=="PED::GET_PED_BONE_INDEX" then return 5 end
-        if name=="ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then return 2,1,1 end
+        if name=="PED::GET_PED_BONE_INDEX" then return y=='SKEL_L_Hand' and 5 or 6 end
+        if name=="ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then return y,1,1 end
     end}
 }
