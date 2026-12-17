@@ -22,18 +22,78 @@ local function index(p,x,y)
     return 1+floor(x*n)+n*floor(y*n)
 end
 local function marked(mask,i) return bit32.btest(mask,2^(i-1)) end
-local function height(p,x,y)
-    if p.k==3 then return y end
+-- Ramp paths are ordered, starting at the low end. A turn gets a level landing.
+local function adjacent(a,b)
+    return abs((a-1)%2-(b-1)%2)+abs(floor((a-1)/2)-floor((b-1)/2))==1
+end
+local function routeStep(route,i)
+    local n=#route
+    if n>1 and route[n-1]==i then table.remove(route)
+    elseif n==0 or (adjacent(route[n],i) and not table.find(route,i)) then table.insert(route,i) end
+end
+local function routeMask(route)
+    local m=15
+    for _,i in ipairs(route) do m-=2^(i-1) end
+    return m
+end
+local function flight(route,i,x,y)
+    local j=table.find(route,i)
+    if not j or (#route<2) then return y end
+    if j>1 and j<#route then return .5 end
+    local dir=j==1 and route[2]-i or i-route[j-1]
+    local u,v=x*2-(i-1)%2,y*2-floor((i-1)/2)
+    local t=dir==1 and u or dir==-1 and 1-u or dir==2 and v or 1-v
+    return (j==1 and 0 or .5)+t*.5
+end
+local function height(p,x,y,cell)
+    if p.k==3 then
+        if p.route then return flight(p.route,cell or index(p,x,y) or 1,x,y) end
+        return y
+    end
     if p.k~=4 then return 0 end
     if p.mask==0 then return min(x,y,1-x,1-y) end
+    -- Four triangular planes. Opposite raised corners form a ridge.
     local function corner(i) return marked(p.mask,i) and 1 or 0 end
-    return (1-y)*((1-x)*corner(1)+x*corner(2))+y*((1-x)*corner(3)+x*corner(4))
+    local a,b,c,d=corner(1),corner(2),corner(3),corner(4)
+    if a+d>=b+c then
+        if x>=y then return a*(1-x)+b*(x-y)+d*y end
+        return a*(1-y)+c*(y-x)+d*x
+    end
+    if x+y<=1 then return a*(1-x-y)+b*x+c*y end
+    return b*(1-y)+c*(1-x)+d*(x+y-1)
 end
-local function point(p,x,y,flat)
+-- Profiles for mirrored diagonal cuts, arches and short diagonal fences.
+local function bounds(m,x)
+    if m==200 then return 0,(1+2*x)/3 end
+    if m==416 then return 0,1-2*x/3 end
+    if m==11 then return 2*(1-x)/3,1 end
+    if m==38 then return 2*x/3,1 end
+    if m==63 then
+        local edge=min(x,1-x)
+        if edge<.12 then return 0,1 end
+        return .47+.26*math.sqrt(max(0,1-((x-.5)/.38)^2)),1
+    end
+    if m==27 or m==54 then
+        local t=m==27 and x or 1-x
+        return t<.69 and .72-.45*(t/.69)^4 or 0,1
+    end
+    if m==456 then return 0,(1+x)/3 end
+    if m==480 then return 0,(2-x)/3 end
+end
+local function solid(p,x,y)
+    local i=index(p,x,y)
+    if not i then return false end
+    if p.k==1 then
+        local lo,hi=bounds(p.mask,x)
+        if lo then return y>=lo and y<=hi end
+    end
+    return p.k==4 or not marked(p.mask,i)
+end
+local function point(p,x,y,flat,cell)
     local o,u,f=frame(p)
     local a=add(o,u,x*S)
     if p.k==1 then return add(a,up,y*H) end
-    return add(add(a,f,y*S),up,flat and 0 or H*height(p,x,y))
+    return add(add(a,f,y*S),up,flat and 0 or H*height(p,x,y,cell))
 end
 local function coords(p,a)
     local o,u,f=frame(p)
@@ -43,6 +103,22 @@ end
 -- Camera ray against wall, floor, ramp or roof. Editing uses the base of a roof.
 local function aim(p,c,d,editing)
     local o,_,f=frame(p)
+    if p.k==3 and p.route and not editing then
+        local x,y=coords(p,c)
+        local _,u=frame(p)
+        local dx,dy=dot(d,u)/S,dot(d,f)/S
+        local best,cell=19,nil
+        for _,id in ipairs(p.route) do
+            local h=height(p,x,y,id)
+            local den=d.z-H*(height(p,x+dx,y+dy,id)-h)
+            if abs(den)>.00001 then
+                local t=(p.z+h*H-c.z)/den
+                if t>.1 and t<best and t<=18 and index(p,x+t*dx,y+t*dy)==id then best,cell=t,id end
+            end
+        end
+        if cell then return best,cell end
+        return
+    end
     if p.k==4 and not editing then
         -- Clip the ray to the roof bounds before looking for a surface crossing.
         local x,y=coords(p,c)
@@ -80,7 +156,7 @@ local function aim(p,c,d,editing)
     if t<.1 or t>18 then return end
     local x,y=coords(p,add(c,d,t))
     local i=index(p,x,y)
-    if i and (editing or p.k==4 or not marked(p.mask,i)) then return t,i end
+    if i and (editing or solid(p,x,y)) then return t,i end
 end
 local function same(a,b)
     return a.x==b.x and a.y==b.y and a.z==b.z and a.k==b.k
@@ -103,7 +179,7 @@ local function resolve(p,old,a)
         if x>=0 and x<1 and before*b<=0 and before~=b then
             for _,dy in ipairs({.15,1.55}) do
                 local i=index(p,x,y+dy/H)
-                if i and not marked(p.mask,i) then
+                if i and solid(p,x,y+dy/H) then
                     local _,_,f=frame(p)
                     return add(a,f,(before>0 and .12 or -.12)-b)
                 end
@@ -111,9 +187,9 @@ local function resolve(p,old,a)
         end
     else
         local i=index(p,x,y)
-        if i and (p.k==4 or not marked(p.mask,i)) then
+        if i and solid(p,x,y) then
             local z=p.z+H*height(p,x,y)
-            if old.z>=z-.32 and a.z<=z and a.z>=z-.45 then return vec(a.x,a.y,z) end
+            if old.z>=z-.44 and a.z<=z and a.z>=z-.65 then return vec(a.x,a.y,z) end
         end
     end
     return a
@@ -148,9 +224,13 @@ local function project(a)
     return dot(v,right)*scale/depth,-dot(v,top)*scale/depth
 end
 local function line(a,b,color,width)
+    local da,db=dot(sub(a,cam),forward),dot(sub(b,cam),forward)
+    if max(da,db)<.14 then return end
+    if da<.14 then a=add(a,sub(b,a),(.14-da)/(db-da))
+    elseif db<.14 then b=add(b,sub(a,b),(.14-db)/(da-db)) end
     local x,y=project(a)
     local u,v=project(b)
-    if x and u and max(abs(x),abs(u),abs(y),abs(v))<12 then
+    if x and u and max(abs(x),abs(u),abs(y),abs(v))<64 then
         table.insert(lines,{x,y,u,v,color,width or 1.6})
     end
 end
@@ -163,22 +243,46 @@ local function panel(a,b,c,d,color,fill,count,width)
     line(c,d,color,2)
     line(d,a,color,2)
 end
-local edit,draft,hover,paint
+local edit,draft,hover,paint,route,rotation
+local function triangle(a,b,c,col,fill)
+    for i=1,14 do
+        line(add(a,sub(b,a),i/14),add(a,sub(c,a),i/14),fill,3)
+    end
+    line(a,b,col,2) line(b,c,col,2) line(c,a,col,2)
+end
 local function draw(p,preview)
     local editing=p==edit
     local n=size(p)
     local flat=editing and p.k==4
-    local function at(x,y) return point(p,x/n,y/n,flat) end
+    local function at(x,y,id) return point(p,x/n,y/n,flat,id) end
+    if not editing and p.k==1 and bounds(p.mask,.5) then
+        for j=0,31 do
+            local x=j/32
+            local lo,hi=bounds(p.mask,x+1/64)
+            local a,b=point(p,x,lo),point(p,x,hi)
+            local c,d=point(p,x+1/32,lo),point(p,x+1/32,hi)
+            line(a,b,timber,4) line(a,c,timber,3) line(b,d,timber,3)
+        end
+        return
+    end
+    if not editing and p.k==4 then
+        local mid=at(1,1)
+        local corners={at(0,0),at(2,0),at(2,2),at(0,2)}
+        for j=1,4 do
+            triangle(mid,corners[j],corners[j%4+1],preview or timber,preview and blue or {.61,.32,.13,.83})
+        end
+        return
+    end
     for j=0,n-1 do
         for i=0,n-1 do
             local id=1+j*n+i
             if editing or p.k==4 or not marked(p.mask,id) then
-                local a,b,c,d=at(i,j),at(i+1,j),at(i+1,j+1),at(i,j+1)
+                local a,b,c,d=at(i,j,id),at(i+1,j,id),at(i+1,j+1,id),at(i,j+1,id)
                 local col=preview or timber
                 local fill=preview and blue or {.61,.32,.13,.83}
                 if editing then
                     col=hover==id and yellow or white
-                    fill=marked(draft,id) and {.65,.7,.76,.9} or blue
+                    fill=(p.k==3 and table.find(route,id)) and yellow or marked(draft,id) and {.65,.7,.76,.9} or blue
                 end
                 panel(a,b,c,d,col,fill,editing and 24 or 7,editing and 5 or 3)
                 if editing and marked(draft,id) then
@@ -209,7 +313,104 @@ local function plans(ped)
     end
 end
 local pieces={}
-local active,physics=false,false
+local function terrain(x,y,z)
+    local out=buffer.create(4)
+    if read("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD","v3,buf,buf->b",x,y,z+1.35,out,buffer.create(16)) then
+        local g=buffer.readf32(out,0)
+        if g==g and abs(g)<3000 then return g end
+    end
+end
+-- Sample each intact tile boundary at 1/12 of the horizontal or vertical module.
+-- A single shared vertex does not carry a structure.
+local function joints(p)
+    local keys,low={},{}
+    local n=size(p)
+    local function sample(x,y,i,dx,dy)
+        if not solid(p,x+dx*.0001,y+dy*.0001) then return end
+        local a=point(p,x,y,false,i)
+        local k=string.format("%d/%d/%d",math.round(a.x*12/S),math.round(a.y*12/S),math.round(a.z*12/H))
+        if keys[k] then return end
+        keys[k]=true
+        if a.z<=p.z+.001 then table.insert(low,a) end
+    end
+    for j=0,n-1 do
+        for i=0,n-1 do
+            local id=1+j*n+i
+            for q=0,12/n do
+                local t=q*n/12
+                for e=0,1 do
+                    sample((i+t)/n,(j+e)/n,id,.5-t,.5-e)
+                    sample((i+e)/n,(j+t)/n,id,.5-e,.5-t)
+                end
+            end
+        end
+    end
+    p.keys=keys
+    p.root=false
+    -- Limit native calls on a failed ground search. Preserve earlier probes on edits.
+    p.probes=p.probes or {}
+    for j=1,#low,max(1,math.ceil(#low/12)) do
+        local a=low[j]
+        local key=string.format("%.3f/%.3f",a.x,a.y)
+        local g=p.probes[key] or terrain(a.x,a.y,p.z)
+        if g then
+            p.probes[key]=g
+            if abs(p.z-g)<=.66 then p.root=true break end
+        end
+    end
+end
+local occupied={}
+local function connected(p,visit)
+    local count={}
+    for k in pairs(p.keys) do
+        for _,q in ipairs(occupied[k] or {}) do
+            if p~=q then
+                count[q]=(count[q] or 0)+1
+                if count[q]==2 and visit(q) then return true end
+            end
+        end
+    end
+    return false
+end
+local function register(p)
+    for k in pairs(p.keys) do
+        occupied[k]=occupied[k] or {}
+        table.insert(occupied[k],p)
+    end
+end
+local function supported(p)
+    return p.root or connected(p,function() return true end)
+end
+local function collapse()
+    occupied={}
+    local queue,live={},{}
+    local function enqueue(p)
+        if not live[p] then live[p]=true table.insert(queue,p) end
+    end
+    for _,p in ipairs(pieces) do
+        register(p)
+        if p.root then enqueue(p) end
+    end
+    local j=1
+    while j<=#queue do
+        connected(queue[j],enqueue)
+        j+=1
+    end
+    local lost=#pieces-#queue
+    if lost>0 then
+        occupied={}
+        for i=#pieces,1,-1 do
+            if live[pieces[i]] then register(pieces[i]) else table.remove(pieces,i) end
+        end
+    end
+    return lost
+end
+local function destroy(i)
+    table.remove(pieces,i)
+    return collapse()
+end
+
+local active,physics=false,true
 local kind,turn,level,base=1,0,0,nil
 local previous,lastPed,waitRelease
 local down=vise.input.is_key_down
@@ -221,18 +422,79 @@ local function pressed(k)
 end
 local names={"Wall","Floor","Ramp","Roof"}
 local status=""
+local notice,ttl="",0
+local function report(n)
+    if n>0 then notice,ttl="Collapsed: "..n,100 end
+end
 local function finish()
+    if edit.k==3 then
+        if #route==1 then status="Select 2-4 adjacent tiles" return end
+        draft=#route>0 and routeMask(route) or 0
+    end
     if valid(edit,draft) then
         edit.mask=draft
+        if edit.k==3 then
+            edit.route=#route>0 and table.clone(route) or nil
+            edit.r=rotation
+        end
+        joints(edit)
+        report(collapse())
         edit=nil
         paint=nil
     else
         status="Keep at least one tile"
     end
 end
+-- Terrain samples are cached only for the current neighbourhood.
+local patch,ox,oy,oz={},nil,nil,nil
+local previewPiece,age=nil,0
+local function drawGrid(a,z,ghost,allowed)
+    local x,y=snap(a.x,S),snap(a.y,S)
+    if x~=ox or y~=oy or z~=oz then
+        patch,ox,oy,oz={},x,y,z
+    end
+    local probes=6
+    local function node(i,j)
+        local k=i*32+j
+        if not patch[k] and probes>0 then
+            local u,v=x+i*S,y+j*S
+            local g=terrain(u,v,z)
+            patch[k]=vec(u,v,(g and abs(g-z)<1.25 and g or z)+.045)
+            probes-=1
+        end
+        return patch[k] or vec(x+i*S,y+j*S,z+.045)
+    end
+    for ring=0,4 do
+        for i=-ring,ring do
+            for j=-ring,ring do
+                if max(abs(i),abs(j))==ring then
+                    local col={.24,.81,1,.48-ring*.085}
+                    local v=node(i,j)
+                    if i<4 then line(v,node(i+1,j),col,1.3) end
+                    if j<4 then line(v,node(i,j+1),col,1.3) end
+                end
+            end
+        end
+    end
+    local col=allowed and cyan or red
+    local corners={point(ghost,0,0,true),point(ghost,1,0,true),point(ghost,1,1,true),point(ghost,0,1,true)}
+    for j,v in ipairs(corners) do
+        local b=corners[j%4+1]
+        line(v,b,col,3)
+        line(v,add(v,sub(b,v),.1),white,5)
+        if ghost.k~=1 then line(v,add(v,up,H),grid,1) end
+    end
+    if ghost.k==3 then
+        local tip=point(ghost,.5,.8)
+        line(point(ghost,.5,.2),tip,white,4)
+        line(point(ghost,.35,.64),tip,white,4)
+        line(point(ghost,.65,.64),tip,white,4)
+    end
+end
 local function tick()
     lines={}
-    status=""
+    ttl-=1
+    status=ttl>0 and notice or ""
     if pressed(0x75) then
         active=not active
         edit=nil
@@ -255,7 +517,7 @@ local function tick()
     local flat=vec(-right.y,right.x,0)
     forward=add(add(vec(0,0,0),flat,math.cos(pitch)),up,math.sin(pitch))
     top=add(add(vec(0,0,0),up,math.cos(pitch)),flat,-math.sin(pitch))
-    if not base then base=a.z end
+    if not base then base=terrain(a.x,a.y,a.z) or a.z end
     if active and pressed(0x78) then physics=not physics end
     local nearest,target=19,nil
     local fixed=a
@@ -284,10 +546,17 @@ local function tick()
         local _,id=aim(edit,cam,forward,true)
         hover=id
         if pressed(27) or dot(sub(a,edit),sub(a,edit))>225 then edit=nil paint=nil return end
-        if reset then draft=0 paint=nil end
-        if click and id then paint=not marked(draft,id) end
-        if paint~=nil and down(1) and id and marked(draft,id)~=paint then
-            draft=bit32.bxor(draft,2^(id-1))
+        if reset then draft=0 paint=nil route={} rotation=edit.r end
+        if edit.k==3 then
+            if pressed(82) then rotation=(rotation+1)%4 end
+            if click and id then route={} paint=true draft=0 end
+            if paint and down(1) and id then routeStep(route,id) end
+            status="Ramp "..table.concat(route,">").." R "..rotation*90
+        else
+            if click and id then paint=not marked(draft,id) end
+            if paint~=nil and down(1) and id and marked(draft,id)~=paint then
+                draft=bit32.bxor(draft,2^(id-1))
+            end
         end
         draw(edit,nil)
         if e or (paint~=nil and not down(1)) then paint=nil finish() end
@@ -296,37 +565,53 @@ local function tick()
     if e and target then
         edit=pieces[target]
         draft=edit.mask
+        route=table.clone(edit.route or {})
+        rotation=edit.r
         return
     end
-    if pressed(46) and target then table.remove(pieces,target) return end
-    if pressed(8) and #pieces>0 then table.remove(pieces) return end
+    if pressed(46) and target then report(destroy(target)) return end
+    if pressed(8) and #pieces>0 then report(destroy(#pieces)) return end
     for i=1,4 do if pressed(48+i) then kind=i end end
     if pressed(82) then turn=(turn+1)%4 end
     if pressed(33) then level=min(10,level+1) end
     if pressed(34) then level=max(-10,level-1) end
     if pressed(36) then level=0 end
     local z=base+snap(a.z-base,H)+H*level
-    local origin=vec(snap(a.x,S),snap(a.y,S),z)
-    for i=-3,3 do
-        local x=add(origin,axes[4],i*S)
-        local y=add(origin,axes[1],i*S)
-        for j=-3,2 do
-            line(add(x,axes[1],j*S),add(x,axes[1],(j+1)*S),grid)
-            line(add(y,axes[4],j*S),add(y,axes[4],(j+1)*S),grid)
-        end
-    end
     local r=(floor(yaw/(math.pi/2)+.5)+turn)%4
     local spot=add(a,flat,math.clamp(4+pitch*4,1,8))
     if pitch<-.15 then
         local t=(z-cam.z)/forward.z
         if t>0 and t<13 then spot=add(cam,forward,t) end
     end
+    -- Continue from the far lip of a ramp without manually changing floors.
+    if target and level==0 and kind~=1 and pitch>-.43 then
+        local p=pieces[target]
+        if p.k==3 and not p.route then
+            local _,v=coords(p,add(cam,forward,nearest))
+            if v>.66 then
+                spot=point(p,.5,1.5,true)
+                z=p.z+H
+            end
+        end
+    end
     local ghost=candidate(spot,kind,r,z)
-    local blocked=#pieces>=192
-    for _,p in ipairs(pieces) do if same(p,ghost) then blocked=true break end end
-    draw(ghost,blocked and red or cyan)
-    if blocked then status=#pieces>=192 and "Limit" or "Occupied" end
-    if down(1) and not waitRelease and not blocked then table.insert(pieces,ghost) end
+    age+=1
+    if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or age>45 then
+        joints(ghost)
+        previewPiece,age=ghost,0
+    else ghost=previewPiece end
+    local reason
+    if #pieces>=192 then reason="Limit"
+    elseif not supported(ghost) then reason="No support" end
+    for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
+    drawGrid(a,z,ghost,not reason)
+    draw(ghost,reason and red or cyan)
+    if reason and ttl<=0 then status=reason end
+    if down(1) and not waitRelease and not reason then
+        table.insert(pieces,ghost)
+        register(ghost)
+        previewPiece=nil
+    end
 end
 vise.on_tick(tick)
 ui.on_hud(function()
