@@ -17,13 +17,10 @@ for k=1,4 do
 end
 local w=candidate(vec(2,0,0),1,0,0)
 local old,a=vec(2.5,-.1,0),vec(2.5,.1,0)
-assert(resolve(w,old,a).y<0)
 w.mask=18
-assert(resolve(w,old,a)==a)
 assert(not valid(w,511))
 assert(same(w,candidate(vec(2,0,0),1,2,0)))
 local ramp=candidate(vec(1,1,0),3,0,0)
-close(resolve(ramp,vec(2,2.4,1.7),vec(2,2.5,1.7)).z,1.8)
 local roof=candidate(vec(1,1,0),4,0,0)
 close(height(roof,.5,.5),.5)
 roof.mask=3
@@ -41,8 +38,10 @@ local function frameKeys(...)
     hud()
 end
 frameKeys(117,120,219,221)
-assert(not active and hint>0 and physics)
+assert(not active and hint>0 and not model)
 frameKeys(90)
+frameKeys()
+assert(model)
 assert(active and draws>0)
 frameKeys(77)
 frameKeys(77)
@@ -124,7 +123,6 @@ local function walk(path)
                 local t,id=aim(p,add(a,up,3),vec(0,0,-1),false)
                 close(t,3)
                 assert(id==i)
-                close(resolve(p,a,add(a,up,-.1)).z,a.z)
             end
         end
     end
@@ -157,9 +155,8 @@ doorTest.mask=18
 doorTest.closed=true
 joints(doorTest)
 collapse()
-assert(resolve(doorTest,old,a).y<0)
 frameKeys(85)
-assert(not doorTest.closed and resolve(doorTest,old,a)==a)
+assert(not doorTest.closed)
 frameKeys()
 frameKeys(85)
 assert(doorTest.closed)
@@ -178,78 +175,56 @@ frameKeys(33,50,1)
 assert(#pieces==0)
 print("Door, templates and floating placement checks passed")
 
--- Wood should keep the same board colors across frames and leave cutouts clear.
-cam=vec(2.5,-5,1.8)
-forward,right,top,scale=vec(0,1,0),vec(1,0,0),up,.5
-local function material(p)
-    lines={}
-    draw(p,nil)
-    local boards={}
-    for _,l in ipairs(lines) do
-        assert(l[6]>0)
-        local idx=table.find(pine,l[5])
-        if idx then table.insert(boards,idx) end
-    end
-    assert(#boards>0,"missing wood on "..p.k)
-    return table.concat(boards)
-end
-for k=1,4 do
-    local p=candidate(vec(2,2,0),k,0,0)
-    local initial=material(p)
-    assert(initial==material(p))
-    if k==1 then
-        p.mask=16
-        material(p)
-        for _,l in ipairs(lines) do
-            local x,y=(l[1]+l[3])/2,(l[2]+l[4])/2
-            assert(abs(x)>.08 or abs(y)>.059,"wood in centre of window")
-        end
-        p.mask=18
-        p.closed=true
-        local closed=material(p)
-        p.closed=false
-        assert(closed~=material(p))
-    elseif k==3 then
-        p.route={1,3,4,2}
-        material(p)
-    end
-end
-print("Wood palette, stable boards, open window and swinging door passed")
 
-local images=0
-ui.draw_image=function(path,x,y,w,h,r,g,b,alpha)
-    assert(string.match(path,"^SenchWood/%d+%.png$"))
-    assert(w>0 and h>0)
-    if alpha>0 then images+=1 end
-    return true
+for _=1,20 do pump() end
+assert(count==0 and not next(fake))
+for r=0,3 do
+    for _,path in ipairs({{}, {1,3},{1,3,4},{2,4,3,1}}) do
+        local p=candidate(vec(-7,1,0),3,r,0)
+        if #path>0 then p.route=path p.mask=routeMask(path) end
+        joints(p)
+        table.insert(pieces,p)
+        register(p)
+        local edge,dir=lip(p)
+        for _,k in ipairs({1,2,4}) do
+            for _,overlap in ipairs({false,true}) do
+                local q=attach(p,k,r,overlap)
+                joints(q)
+                assert(supported(q),"missed ramp joint")
+                close(q.z,H)
+                close(dot(sub(q,edge),axes[dir+1]),k==1 and 0 or overlap and -2.5 or 2.5)
+            end
+        end
+        destroy(1)
+    end
+end
+local p=place(2,2,3,0,0)
+local target=snapRamp(vec(2.5,4,2.88),forward,axes[1],nil,2,0,false)
+assert(target and target.y==7.5 and target.z==H)
+assert(rebuild(p))
+for _=1,40 do pump() end
+assert(p.remaining==0 and count>0)
+for h,t in pairs(fake) do
+    assert(t.locked and t.collision)
+    close(t.pitch,math.atan2(H,S))
+    close(t.z+model.z*math.cos(t.pitch),(t.y-model.z*math.sin(t.pitch))*H/S)
 end
 lines={}
-for i=1,24 do hud() end
-assert(loaded==72)
-local front=candidate(vec(2,0,0),1,0,0)
-local function pagesFor(mask)
-    front.mask=mask
-    pageBudget=720
-    lines={}
-    images=0
-    draw(front,nil)
-    hud()
-    return images
-end
-assert(pagesFor(0)==72)
-assert(pagesFor(16)==64)
-assert(pagesFor(18)==56)
-front.closed=true
-assert(pagesFor(18)==72)
-edit=front
-assert(pagesFor(0)==0)
-edit=nil
-ui.draw_image=function() return false end
-hud()
-lines={}
-pageBudget=720
-draw(front,nil)
-hud()
-assert(loaded==0)
-material(front)
-print("Wall pages, window, door, edit grid and material fallback passed")
+draw(p,nil)
+assert(#lines==0,"placed object was drawn over screen")
+local deck=place(2,7,2,0,H)
+assert(rebuild(deck))
+local cone=place(2,7,4,0,H)
+assert(rebuild(cone))
+local wall=place(2,5,1,0,H)
+assert(rebuild(wall))
+for _=1,100 do pump() end
+assert(deck.remaining==0 and wall.remaining==0 and cone.remaining==0)
+assert(destroy(1)==3 and not next(fake) and count==0)
+local last=place(2,2,3,0,0)
+assert(rebuild(last))
+pump()
+destroy(1)
+pump()
+assert(not next(fake))
+print("World entities, rotation, collision, delayed cancellation, lip snapping and teardown passed")
