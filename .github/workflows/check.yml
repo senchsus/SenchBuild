@@ -1,0 +1,27 @@
+name: Check SenchBuild
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get Luau
+        run: |
+          curl -fsSL --retry 3 https://github.com/luau-lang/luau/releases/download/0.680/luau-ubuntu.zip -o /tmp/luau.zip
+          unzip -q /tmp/luau.zip -d /tmp/bin
+          chmod +x /tmp/bin/luau*
+      - name: Compile and run geometry tests
+        run: |
+          /tmp/bin/luau-compile scripts/SenchBuild.luau > /dev/null
+          sed '/^local native=/,$d' scripts/SenchBuild.luau > /tmp/test.luau
+          cat tests/check.luau >> /tmp/test.luau
+          /tmp/bin/luau /tmp/test.luau
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SenchBuild
+          path: scripts/SenchBuild.luau
+          retention-days: 7
