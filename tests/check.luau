@@ -64,3 +64,88 @@ assert(pieces[1].k==3 and pieces[1].r==1)
 frameKeys(8)
 assert(#pieces==0)
 print("Placement, drag, confirm, reset, delete, rotate and undo passed")
+
+-- An unsupported cycle cannot prop itself up. A second ramp must save the deck.
+local function place(x,y,k,r,z)
+    local p=candidate(vec(x,y,0),k,r,z)
+    joints(p)
+    assert(supported(p),"unexpected unsupported piece "..k.." at "..x..","..y..","..z)
+    table.insert(pieces,p)
+    register(p)
+    return p
+end
+local floating=candidate(vec(2,7,0),2,0,H)
+joints(floating)
+assert(not supported(floating))
+local function tower()
+    place(2,2,3,0,0)
+    place(2,7,2,0,H)
+    place(2,10,1,0,H)
+    place(2,7,2,0,H*2)
+    place(2,7,4,0,H*2)
+end
+tower()
+assert(destroy(1)==4 and #pieces==0)
+tower()
+place(2,12,3,2,0)
+assert(destroy(1)==0 and #pieces==5)
+assert(destroy(5)==4 and #pieces==0)
+local support=place(2,0,1,0,0)
+place(2,2,2,0,H)
+support.mask=448
+joints(support)
+assert(collapse()==1 and pieces[1]==support)
+destroy(1)
+-- A single touching corner must not support another platform.
+place(2,0,1,0,0)
+place(2,2,2,0,H)
+local corner=candidate(vec(7,7,0),2,0,H)
+joints(corner)
+assert(not supported(corner))
+destroy(1)
+assert(#pieces==0)
+-- Check every route, including both directions, landings and all orientations.
+local paths=0
+local function walk(path)
+    if #path>=2 then
+        paths+=1
+        for r=0,3 do
+            local p=candidate(vec(-3,2,0),3,r,0)
+            p.route=path
+            p.mask=routeMask(path)
+            joints(p)
+            assert(p.root)
+            for j,i in ipairs(path) do
+                local x,y=(i-1)%2*.5+.25,floor((i-1)/2)*.5+.25
+                local a=point(p,x,y)
+                close(a.z,H*(j==1 and .25 or j==#path and .75 or .5))
+                local t,id=aim(p,add(a,up,3),vec(0,0,-1),false)
+                close(t,3)
+                assert(id==i)
+                close(resolve(p,a,add(a,up,-.1)).z,a.z)
+            end
+        end
+    end
+    for i=1,4 do
+        if not table.find(path,i) and (#path==0 or adjacent(path[#path],i)) then
+            local nextPath=table.clone(path)
+            routeStep(nextPath,i)
+            walk(nextPath)
+        end
+    end
+end
+walk({})
+assert(paths==24)
+for k=1,4 do
+    local p=candidate(vec(2,2,0),k,0,0)
+    for m=0,(k==1 and 510 or 14) do
+        p.mask=m
+        assert(valid(p,m))
+        draw(p,nil)
+        lines={}
+        if k==4 then
+            for i=1,4 do close(height(p,(i-1)%2,floor((i-1)/2)),marked(m,i) and 1 or 0) end
+        end
+    end
+end
+print("Support, cuts, 24 stair paths and roof corners passed")
