@@ -17,8 +17,7 @@ jobs:
       - name: Compile and run geometry tests
         run: |
           /tmp/bin/luau-compile scripts/SenchBuild.luau > /dev/null
-          sed '/^local native=/,$d' scripts/SenchBuild.luau > /tmp/test.luau
-          cat tests/check.luau >> /tmp/test.luau
+          cat tests/mock.luau scripts/SenchBuild.luau tests/check.luau > /tmp/test.luau
           /tmp/bin/luau /tmp/test.luau
       - uses: actions/upload-artifact@v4
         with:
