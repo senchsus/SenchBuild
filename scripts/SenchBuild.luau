@@ -1,4 +1,4 @@
--- SenchBuild | VISE 0.5.2 / 1.0.2.1
+-- SenchBuild | VISE 0.7.1 / 1.0.2.1
 -- Coordinates in metres. A piece has an origin and two horizontal unit axes.
 local S,H = 5,3.6
 local floor,abs,min,max = math.floor,math.abs,math.min,math.max
@@ -564,7 +564,12 @@ end
 local active,physics=false,true
 local kind,turn,level,base=1,0,0,nil
 local previous,lastPed,waitRelease
-local down=vise.input.is_key_down
+local function down(k)
+    local key=vise.input.is_key_down
+    return key(k) or (k==1 and key(77)) or (k==2 and key(78))
+end
+local hint=0
+local ready=false
 local held={}
 local function pressed(k)
     local was=held[k]
@@ -577,7 +582,7 @@ local notice,ttl="",0
 local function report(n)
     if n>0 then notice,ttl="Collapsed: "..n,100 end
 end
--- Brackets browse templates. The free selection grid remains available.
+-- Keys 5/6 browse templates. The free selection grid remains available.
 local patterns={
     {0,8,16,32,40,9,18,36,41,44,63,27,54,200,416,11,38,448,504,472,496,219,438},
     {0,1,2,4,8,3,12,5,10,7,11,13,14,6,9},
@@ -666,17 +671,20 @@ local function tick()
     lines={}
     ttl-=1
     status=ttl>0 and notice or ""
-    if pressed(0x75) then
+    if pressed(90) then
         active=not active
         edit=nil
         paint=nil
     end
-    if not active and #pieces==0 then return end
+    if not active and #pieces==0 and ready and hint==0 then return end
     local ped=read("PLAYER::PLAYER_PED_ID","->h")
     if not ped or not vise.native.handle_valid(ped) or read("PED::IS_PED_IN_ANY_VEHICLE","h,b,b,b->b",ped,true,false,false) then
         previous=nil
         return
     end
+    if not ready then ready=true hint=300 end
+    hint=max(0,hint-1)
+    if not active and #pieces==0 then return end
     local a=position("ENTITY::GET_ENTITY_COORDS","h,b->v3",ped,true)
     cam=position("CAMERA::GET_GAMEPLAY_CAM_COORD","->v3")
     local pitch,_,yaw=read("CAMERA::GET_GAMEPLAY_CAM_ROT","i32->v3",2)
@@ -689,7 +697,7 @@ local function tick()
     forward=add(add(vec(0,0,0),flat,math.cos(pitch)),up,math.sin(pitch))
     top=add(add(vec(0,0,0),up,math.cos(pitch)),flat,-math.sin(pitch))
     if not base then base=terrain(a.x,a.y,a.z) or a.z end
-    if active and pressed(0x78) then physics=not physics end
+    if active and pressed(79) then physics=not physics end
     local visible={}
     local nearest,target=19,nil
     local door,range=nil,3.8
@@ -733,22 +741,22 @@ local function tick()
         read("ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",ped,fixed.x,fixed.y,fixed.z,false,false,false,0)
     end
     previous,lastPed=fixed,ped
-    if pressed(71) and door then door.closed=not door.closed end
+    if pressed(85) and door then door.closed=not door.closed end
     if not active then return end
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
     plans(ped)
-    local click,reset,e=pressed(1),pressed(2),pressed(69)
+    local click,reset,e=pressed(1),pressed(2),pressed(84)
     if not down(1) then waitRelease=false end
     if edit then
         waitRelease=down(1)
         local _,id=aim(edit,cam,forward,true)
         hover=id
-        if pressed(27) or dot(sub(a,edit),sub(a,edit))>225 then edit=nil paint=nil return end
-        if pressed(219) then browse(edit.k,-1) end
-        if pressed(221) then browse(edit.k,1) end
+        if pressed(57) or dot(sub(a,edit),sub(a,edit))>225 then edit=nil paint=nil return end
+        if pressed(53) then browse(edit.k,-1) end
+        if pressed(54) then browse(edit.k,1) end
         if reset then draft=0 paint=nil route={} rotation=edit.r end
         if edit.k==3 then
-            if pressed(82) then rotation=(rotation+1)%4 end
+            if pressed(55) then rotation=(rotation+1)%4 end
             if click and id then route={} paint=true draft=0 end
             if paint and down(1) and id then routeStep(route,id) end
             status="Ramp "..table.concat(route,">").." R "..rotation*90
@@ -770,9 +778,9 @@ local function tick()
         return
     end
     if pressed(46) and target then report(destroy(target)) return end
-    if pressed(8) and #pieces>0 then report(destroy(#pieces)) return end
+    if pressed(56) and #pieces>0 then report(destroy(#pieces)) return end
     for i=1,4 do if pressed(48+i) then kind=i end end
-    if pressed(82) then turn=(turn+1)%4 end
+    if pressed(55) then turn=(turn+1)%4 end
     if pressed(33) then level=min(10,level+1) end
     if pressed(34) then level=max(-10,level-1) end
     if pressed(36) then level=0 end
@@ -813,8 +821,13 @@ local function tick()
         previewPiece=nil
     end
 end
+if vise.log then vise.log("SenchBuild 0.4 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
+    if not active and hint>0 then
+        ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
+        ui.draw_text(40,90,"SenchBuild 0.4 loaded  |  Z - Build",.4,.88,1,1)
+    end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
     screenHeight=h
@@ -828,9 +841,9 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,510,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("WOOD   /   %s   %d/192    F9 Walk: %s    %s",
+    ui.draw_text(42,h-118,string.format("WOOD   /   %s   %d/192    O Walk: %s    %s",
         edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
-    ui.draw_text(42,h-92,edit and "Drag LMB and release to apply    RMB Reset    E Apply    Esc Cancel"
-        or "1 Wall   2 Floor   3 Ramp   4 Roof     R Rotate    LMB Build    E Edit",1,1,1,1)
-    ui.draw_text(42,h-66,edit and "[ / ] Templates    R Rotate ramp    G Door after edit" or string.format("F6 Exit   PgUp/Dn %+d   Home 0   Del Remove   Backspace Undo   G Door",level),.7,.8,.93,1)
+    ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
+        or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
+    ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door",level),.7,.8,.93,1)
 end)
