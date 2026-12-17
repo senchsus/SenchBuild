@@ -235,3 +235,56 @@ destroy(1)
 pump()
 assert(not next(fake))
 print("World entities, rotation, collision, delayed cancellation, lip snapping and teardown passed")
+
+local function settle()
+    for _=1,180 do pump() end
+    for _,q in ipairs(pieces) do assert(not q.failed and q.remaining==0,q.failed or "incomplete") end
+end
+local center=vec(-2.5,-2.5,0)
+for facing=0,3 do
+    assert(boxAt(center,facing,0)=="Queued 7")
+    assert(pieces[2].mask==18 and not pieces[2].closed)
+    assert(#pieces==7)
+    settle()
+    local nextFloor=deckSnap(center,facing,2,0)
+    close(dot(sub(nextFloor,center),axes[facing+1]),S)
+    assert(boxAt(center,facing,0)=="Already built")
+    undoGroup()
+    assert(count==0 and not next(fake))
+    assert(protectedRamp(center,facing)=="Queued 4")
+    settle()
+    undoGroup()
+    assert(count==0 and not next(fake))
+end
+assert(boxAt(vec(.1,.2,0),0,0)=="Move away from edge")
+assert(bridge(center,0,H*4)=="No support" and #pieces==0)
+local prior=place(-2,-2,2,0,0)
+assert(rebuild(prior))
+settle()
+local saved=count
+assert(bridge(center,0,0)=="Queued 3")
+settle()
+undoGroup()
+assert(#pieces==1 and pieces[1]==prior and count==saved)
+local gone=prior.tiles[1].handle
+fake[gone]=nil
+for i=1,2*#prior.tiles do audit(center) end
+assert(prior.remaining==1)
+settle()
+assert(count==saved and not owned[gone])
+local original=LIMIT
+LIMIT=count+2
+assert(boxAt(center,0,0)=="Panel limit")
+assert(count==saved and #pieces==1)
+LIMIT=original
+destroy(1)
+assert(count==0 and not next(fake))
+frameKeys(36)
+frameKeys(80)
+assert(#pieces==7)
+frameKeys(56)
+frameKeys()
+assert(#pieces==0 and count==0)
+frameKeys(189)
+assert(not showGrid)
+print("Box, bridge, protected ramp, rollback, panel repair and shortcut checks passed")
