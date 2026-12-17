@@ -34,7 +34,10 @@ local vise={
         if name=="ENTITY::DOES_ENTITY_EXIST" then return fake[x]~=nil end
         if name=="ENTITY::GET_ENTITY_MODEL" then return fake[x].model end
         if name=="ENTITY::SET_ENTITY_ROTATION" then fake[x].pitch=y end
-        if name=="ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then assert(fake[x],"player moved") end
+        if name=="ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then
+            assert(fake[x],"player moved")
+            fake[x].x,fake[x].y,fake[x].z=y,z,out
+        end
         if name=="ENTITY::FREEZE_ENTITY_POSITION" then fake[x].locked=y end
         if name=="ENTITY::SET_ENTITY_COLLISION" then fake[x].collision=y end
         if name=="ENTITY::GET_ENTITY_COLLISION_DISABLED" then return not fake[x].collision end
