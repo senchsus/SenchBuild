@@ -707,6 +707,7 @@ local function buildSet(set)
     for i=start+1,#pieces do
         local p=pieces[i]
         p.group=nextGroup
+        p.assembling=true
         rebuild(p,p.plan)
         p.plan=nil
     end
@@ -873,12 +874,19 @@ local function tick()
     end
     if active and not model then loadPanel() end
     pump()
+    local unfinished={}
+    for _,q in ipairs(pieces) do
+        if q.assembling and q.remaining>0 then unfinished[q.group]=true end
+    end
+    for _,q in ipairs(pieces) do
+        if q.assembling and not unfinished[q.group] then q.assembling=nil end
+    end
     for i=#pieces,1,-1 do
         local p=pieces[i]
         if p and p.failed then
             notice,ttl=p.failed,180
             if vise.log then vise.log("SenchBuild: "..notice) end
-            if p.group then
+            if p.group and p.assembling then
                 local group=p.group
                 for j=#pieces,1,-1 do
                     if pieces[j].group==group then release(pieces[j]) table.remove(pieces,j) end
