@@ -219,7 +219,14 @@ assert(rebuild(cone))
 local wall=place(2,5,1,0,H)
 assert(rebuild(wall))
 for _=1,100 do pump() end
-assert(deck.remaining==0 and wall.remaining==0 and cone.remaining==0)
+for _,q in ipairs({deck,cone,wall}) do
+    local t=q.tiles[q.cursor]
+    if t and q.failed then
+        local other=owned[locate(t)]
+        print("blocked",q.k,t.pos.x,t.pos.y,t.pos.z,other and other.piece.k,other and other.pos.x,other and other.pos.y,other and other.pos.z)
+    end
+    assert(q.remaining==0,("kind %d: %s (%d missing)"):format(q.k,q.failed or "not finished",q.remaining))
+end
 assert(destroy(1)==3 and not next(fake) and count==0)
 local last=place(2,2,3,0,0)
 assert(rebuild(last))
