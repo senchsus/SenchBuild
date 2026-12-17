@@ -259,13 +259,13 @@ local function triangle(a,b,c,col,fill)
 end
 -- Original pine palette. Plank coordinates stay attached to the piece.
 local pine={
-    {.76,.47,.25,1},{.89,.63,.36,1},{.81,.53,.30,1},
-    {.72,.43,.24,1},{.84,.57,.34,1},{.93,.69,.43,1},
+    {.55,.48,.41,1},{.74,.69,.59,1},{.34,.27,.19,1},
+    {.42,.35,.29,1},{.70,.63,.54,1},{.73,.64,.52,1},
 }
-local edge={.31,.16,.10,1}
-local sun={1,.82,.53,.96}
+local edge={.25,.18,.14,1}
+local sun={.86,.75,.59,.96}
 local grain={.41,.21,.12,.58}
-local rope={.84,.68,.44,1}
+local rope={.68,.54,.34,1}
 local function mix(a,b,t) return add(a,sub(b,a),t) end
 local screenHeight=1080
 local function plank(a,b,c,d,seed,detail)
@@ -326,7 +326,67 @@ local function beam(a,b,detail)
         end
     end
 end
+-- VISE 0.7.1 has axis-aligned image draws. Project the page boundaries once
+-- per wall, then draw adjacent rectangles in the same depth order as timber.
+local pages={}
+for i=0,71 do pages[i+1]="SenchWood/"..i..".png" end
+local loaded=0
+local attempts=0
+local pageBudget=0
+local function wallTexture(p)
+    if p.k~=1 or loaded<72 or pageBudget<72 then return false end
+    local o,u,f=frame(p)
+    local facing=dot(sub(cam,o),f)
+    if abs(facing)<.2 then return false end
+    local column=doorColumn(p)
+    local start=#lines
+    local function vertex(i,j)
+        local a=add(add(o,u,S*i/12),up,H*(1-j/6))
+        local x,y=project(a)
+        if x then return {x,y} end
+    end
+    local function row(j)
+        local result={}
+        for i=0,12 do result[i]=vertex(i,j) end
+        return result
+    end
+    local prev=row(0)
+    for j=0,5 do
+        local nextRow=row(j+1)
+        for i=0,11 do
+            local x,y=(i+.5)/12,1-(j+.5)/6
+            local door=column and floor(i/4)==column and j>=2
+            if not (solid(p,x,y) or (door and p.closed)) then continue end
+            local a,b,c,d=prev[i],prev[i+1],nextRow[i+1],nextRow[i]
+            if not (a and b and c and d) then continue end
+            local left,rightEdge=min(a[1],b[1],c[1],d[1]),max(a[1],b[1],c[1],d[1])
+            local upper,lower=min(a[2],b[2],c[2],d[2]),max(a[2],b[2],c[2],d[2])
+            if rightEdge< -1.6 or left>1.6 or lower<-.51 or upper>.51 then continue end
+            if rightEdge-left>3 or lower-upper>3 then continue end
+            -- Reverse the page order when viewing the wall from behind.
+            local src=a[1]<=b[1] and i or 11-i
+            table.insert(lines,{left,upper,rightEdge,lower,pages[1+12*j+src],0})
+        end
+        prev=nextRow
+    end
+    if #lines==start then return false end
+    pageBudget-=#lines-start
+    if column then
+        local hinge=point(p,column/3,0)
+        local endPoint=p.closed and point(p,(column+1)/3,0) or add(hinge,f,S/3)
+        if not p.closed then
+            local function doorAt(x,y) return add(mix(hinge,endPoint,x),up,y*H*2/3) end
+            for i=0,3 do
+                plank(doorAt(i/4,0),doorAt(i/4,1),doorAt((i+1)/4,1),doorAt((i+1)/4,0),i,true)
+            end
+        end
+        beam(hinge,add(endPoint,up,H*2/3),true)
+        line(add(endPoint,up,1),add(endPoint,up,1.15),yellow,6)
+    end
+    return true
+end
 local function timberSurface(p)
+    if wallTexture(p) then return end
     local delta=sub(p,cam)
     local dist=dot(delta,delta)
     local detail=dist<100 and #lines<6200
@@ -724,6 +784,7 @@ local function tick()
         end
     end
     table.sort(visible,function(l,r) return l.distance<r.distance end)
+    pageBudget=720
     local batches={}
     for _,item in ipairs(visible) do
         if #lines>=12000 then break end
@@ -821,19 +882,41 @@ local function tick()
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.4 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.5 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
+    -- Probe progressively so a missing pack never hides procedural walls.
+    if ready and loaded<72 and attempts<180 and type(ui.draw_image)=="function" then
+        for _=1,3 do
+            local ok,drawn=pcall(ui.draw_image,pages[loaded+1],0,0,1,1,1,1,1,0)
+            if not ok or not drawn then attempts+=1 break end
+            loaded+=1
+            if loaded==72 then
+                if vise.log then vise.log("SenchBuild: wall texture ready") end
+                break
+            end
+        end
+    end
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.4 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.5 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
     screenHeight=h
     for _,l in ipairs(lines) do
         local c=l[5]
-        ui.draw_line(w*.5+h*l[1],h*(.5+l[2]),w*.5+h*l[3],h*(.5+l[4]),c[1],c[2],c[3],c[4],l[6])
+        if l[6]==0 then
+            local x,y=math.floor(w*.5+h*l[1]),math.floor(h*(.5+l[2]))
+            local width=math.ceil(w*.5+h*l[3])-x
+            local heightPx=math.ceil(h*(.5+l[4]))-y
+            if width>0 and heightPx>0 and not ui.draw_image(c,x,y,width,heightPx,1,1,1,1) then
+                loaded,attempts=0,0
+                ui.draw_rect(x,y,width,heightPx,.53,.4,.29,1,0)
+            end
+        else
+            ui.draw_line(w*.5+h*l[1],h*(.5+l[2]),w*.5+h*l[3],h*(.5+l[4]),c[1],c[2],c[3],c[4],l[6])
+        end
     end
     if not active then return end
     local x,y=w*.5,h*.5
@@ -841,8 +924,8 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,510,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("WOOD   /   %s   %d/192    O Walk: %s    %s",
-        edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
+    ui.draw_text(42,h-118,string.format("%s   /   %s   %d/192    O Walk: %s    %s",
+        loaded==72 and "WOOD HD" or "WOOD",edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
     ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door",level),.7,.8,.93,1)
