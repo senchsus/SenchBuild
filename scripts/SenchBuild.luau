@@ -43,6 +43,36 @@ end
 -- Camera ray against wall, floor, ramp or roof. Editing uses the base of a roof.
 local function aim(p,c,d,editing)
     local o,_,f=frame(p)
+    if p.k==4 and not editing then
+        -- Clip the ray to the roof bounds before looking for a surface crossing.
+        local x,y=coords(p,c)
+        local _,u=frame(p)
+        local dx,dy=dot(d,u)/S,dot(d,f)/S
+        local lo,hi=.1,18
+        local function clip(v,r)
+            if abs(r)<.00001 then return v>=0 and v<=1 end
+            local a,b=-v/r,(1-v)/r
+            lo,hi=max(lo,min(a,b)),min(hi,max(a,b))
+            return lo<=hi
+        end
+        if not clip(x,dx) or not clip(y,dy) or not clip((c.z-p.z)/H,d.z/H) then return end
+        local function gap(t)
+            return c.z+t*d.z-p.z-H*height(p,x+dx*t,y+dy*t)
+        end
+        local a=lo
+        for j=1,16 do
+            local b=lo+(hi-lo)*j/16
+            if gap(a)*gap(b)<=0 then
+                for _=1,10 do
+                    local mid=(a+b)*.5
+                    if gap(a)*gap(mid)<=0 then b=mid else a=mid end
+                end
+                return a,index(p,x+a*dx,y+a*dy)
+            end
+            a=b
+        end
+        return
+    end
     local normal=p.k==1 and f or (p.k==3 and add(up,f,-H/S) or up)
     local den=dot(d,normal)
     if abs(den)<.0001 then return end
@@ -181,7 +211,7 @@ end
 local pieces={}
 local active,physics=false,false
 local kind,turn,level,base=1,0,0,nil
-local previous,lastPed
+local previous,lastPed,waitRelease
 local down=vise.input.is_key_down
 local held={}
 local function pressed(k)
@@ -248,7 +278,9 @@ local function tick()
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
     plans(ped)
     local click,reset,e=pressed(1),pressed(2),pressed(69)
+    if not down(1) then waitRelease=false end
     if edit then
+        waitRelease=down(1)
         local _,id=aim(edit,cam,forward,true)
         hover=id
         if pressed(27) or dot(sub(a,edit),sub(a,edit))>225 then edit=nil paint=nil return end
@@ -267,7 +299,7 @@ local function tick()
         return
     end
     if pressed(46) and target then table.remove(pieces,target) return end
-    if pressed(8) then table.remove(pieces) return end
+    if pressed(8) and #pieces>0 then table.remove(pieces) return end
     for i=1,4 do if pressed(48+i) then kind=i end end
     if pressed(82) then turn=(turn+1)%4 end
     if pressed(33) then level=min(10,level+1) end
@@ -294,7 +326,7 @@ local function tick()
     for _,p in ipairs(pieces) do if same(p,ghost) then blocked=true break end end
     draw(ghost,blocked and red or cyan)
     if blocked then status=#pieces>=192 and "Limit" or "Occupied" end
-    if down(1) and not blocked then table.insert(pieces,ghost) end
+    if down(1) and not waitRelease and not blocked then table.insert(pieces,ghost) end
 end
 vise.on_tick(tick)
 ui.on_hud(function()
