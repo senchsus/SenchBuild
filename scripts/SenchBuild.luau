@@ -167,7 +167,7 @@ local function aim(p,c,d,editing)
     if i and (editing or solid(p,x,y) or (p.closed and y<2/3 and floor(3*x)==doorColumn(p))) then return t,i end
 end
 local function same(a,b)
-    return a.x==b.x and a.y==b.y and a.z==b.z and a.k==b.k
+    return a.x==b.x and a.y==b.y and abs(a.z-b.z)<.001 and a.k==b.k
         and (a.k~=1 or a.r%2==b.r%2)
 end
 local function candidate(a,k,r,z)
@@ -448,6 +448,32 @@ local function configure(t,h)
     if not pcall(native,"ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,true,true,false) then return false end
     return read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",h)==false
 end
+-- Audit one nearby panel per tick. A streamed-out handle is never reused.
+local auditIndex=0
+local function audit(a)
+    if #pieces==0 or #pending>=8 then return end
+    auditIndex=auditIndex%#pieces+1
+    local p=pieces[auditIndex]
+    if not p.tiles or p.remaining~=0 or p.failed then return end
+    local delta=sub(a,p)
+    if dot(delta,delta)>18*18 then return end
+    p.audit=(p.audit or 0)%#p.tiles+1
+    local t=p.tiles[p.audit]
+    if matches(t.handle,t.hash) then
+        t.misses=0
+        if read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",t.handle) then
+            read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",t.handle,true,true,false)
+        end
+        return
+    end
+    t.misses=(t.misses or 0)+1
+    if t.misses<2 then return end
+    if t.handle and owned[t.handle]==t then owned[t.handle]=nil end
+    table.remove(p.tiles,p.audit)
+    table.insert(p.tiles,{pos=t.pos,pitch=t.pitch,yaw=t.yaw,hash=t.hash,piece=p})
+    p.cursor=#p.tiles
+    p.remaining=1
+end
 local function pump()
     for i=#pending,1,-1 do
         local t=pending[i]
@@ -641,9 +667,92 @@ local function destroy(i)
     return collapse()
 end
 
+-- Reserve complete groups before issuing a single world request.
+local nextGroup=0
+local function undoGroup()
+    local last=pieces[#pieces]
+    if not last then return 0 end
+    if not last.group then return destroy(#pieces) end
+    for i=#pieces,1,-1 do
+        if pieces[i].group==last.group then release(pieces[i]) table.remove(pieces,i) end
+    end
+    return collapse()
+end
+local function buildSet(set)
+    if not model then return "Loading wood" end
+    local start=#pieces
+    local cost=count
+    local function reject(reason)
+        for i=#pieces,start+1,-1 do table.remove(pieces,i) end
+        occupied={}
+        for _,q in ipairs(pieces) do register(q) end
+        return reason
+    end
+    for _,p in ipairs(set) do
+        local duplicate=false
+        for _,q in ipairs(pieces) do
+            if same(p,q) then duplicate=true break end
+        end
+        if duplicate then continue end
+        joints(p)
+        if not supported(p) then return reject("No support") end
+        p.plan=layout(p,model)
+        cost+=#p.plan
+        if cost>LIMIT or #pieces>=192 or #p.plan==0 then return reject("Panel limit") end
+        table.insert(pieces,p)
+        register(p)
+    end
+    if start==#pieces then return "Already built" end
+    nextGroup+=1
+    for i=start+1,#pieces do
+        local p=pieces[i]
+        p.group=nextGroup
+        rebuild(p,p.plan)
+        p.plan=nil
+    end
+    return "Queued "..(#pieces-start)
+end
+local function wallAt(deck,r)
+    return candidate(add(deck,axes[r+1],S/2),1,r,deck.z)
+end
+local function boxAt(a,r,z)
+    local deck=candidate(a,2,r,z)
+    if max(abs(a.x-deck.x),abs(a.y-deck.y))>S/2-.55 then return "Move away from edge" end
+    local set={deck}
+    for i=0,3 do
+        local w=wallAt(deck,(r+i)%4)
+        if i==0 then w.mask=18 w.closed=false end
+        table.insert(set,w)
+    end
+    table.insert(set,candidate(deck,2,r,z+H))
+    table.insert(set,candidate(deck,4,r,z+H))
+    return buildSet(set)
+end
+local function protectedRamp(q,r)
+    local deck=candidate(q,2,r,q.z)
+    return buildSet({deck,candidate(deck,3,r,q.z),wallAt(deck,(r+1)%4),wallAt(deck,(r+3)%4)})
+end
+local function bridge(a,r,z)
+    local origin=candidate(a,2,r,z)
+    local set={origin}
+    for i=1,3 do table.insert(set,candidate(add(origin,axes[r+1],S*i),2,r,z)) end
+    return buildSet(set)
+end
+-- Extend the current deck, rather than snapping through it to the terrain.
+local function deckSnap(a,r,k,pitch)
+    local deck=candidate(a,2,r,a.z)
+    for _,q in ipairs(pieces) do
+        if q.k==2 and q.x==deck.x and q.y==deck.y and abs(q.z-a.z)<1.45 then
+            if k==1 then return wallAt(q,r) end
+            if k==2 and pitch>-.78 then return candidate(add(q,axes[r+1],S),2,r,q.z) end
+            if k==4 and pitch>.25 then return candidate(q,4,r,q.z+H) end
+        end
+    end
+end
 local active,over=false,false
 local kind,turn,level,base=1,0,0,nil
 local waitRelease
+local showGrid=true
 local function down(k)
     local key=vise.input.is_key_down
     return key(k) or (k==1 and key(77)) or (k==2 and key(78))
@@ -769,7 +878,13 @@ local function tick()
         if p and p.failed then
             notice,ttl=p.failed,180
             if vise.log then vise.log("SenchBuild: "..notice) end
-            destroy(i)
+            if p.group then
+                local group=p.group
+                for j=#pieces,1,-1 do
+                    if pieces[j].group==group then release(pieces[j]) table.remove(pieces,j) end
+                end
+                collapse()
+            else destroy(i) end
             if edit and not table.find(pieces,edit) then edit=nil end
             waitRelease=true
             break
@@ -794,6 +909,7 @@ local function tick()
     local flat=vec(-right.y,right.x,0)
     forward=add(add(vec(0,0,0),flat,math.cos(pitch)),up,math.sin(pitch))
     top=add(add(vec(0,0,0),up,math.cos(pitch)),flat,-math.sin(pitch))
+    audit(a)
     if not base then base=terrain(a.x,a.y,a.z) or a.z end
     if active and pressed(48) then over=not over end
     local nearest,target=19,nil
@@ -821,7 +937,7 @@ local function tick()
         if not rebuild(door) then door.closed=not door.closed end
     end
     if not active then return end
-    if building>0 then status="Building "..building end
+    if building>0 and ttl<=0 then status="Building "..building end
     if not model then status=loading and "Loading wood" or "No panel - O retry" end
     if pressed(79) and not model then choice=0 loading=nil end
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
@@ -859,7 +975,7 @@ local function tick()
         return
     end
     if pressed(46) and target then report(destroy(target)) return end
-    if pressed(56) and #pieces>0 then report(destroy(#pieces)) return end
+    if pressed(56) and #pieces>0 then report(undoGroup()) return end
     for i=1,4 do if pressed(48+i) then kind=i end end
     if pressed(55) then turn=(turn+1)%4 end
     if pressed(33) then level=min(10,level+1) end
@@ -867,13 +983,22 @@ local function tick()
     if pressed(36) then level=0 end
     local z=base+snap(a.z-base,H)+H*level
     local r=(floor(yaw/(math.pi/2)+.5)+turn)%4
+    if pressed(80) then notice,ttl=boxAt(a,r,z),90 return end
+    if pressed(188) then notice,ttl=bridge(a,r,z),90 return end
+    if pressed(189) then showGrid=not showGrid end
     local spot=add(a,flat,math.clamp(4+pitch*4,1,8))
     if pitch<-.15 then
         local t=(z-cam.z)/forward.z
         if t>0 and t<13 then spot=add(cam,forward,t) end
     end
     local ghost=level==0 and snapRamp(a,forward,flat,pieces[target],kind,r,over) or nil
+    if not ghost and level==0 then ghost=deckSnap(a,r,kind,pitch) end
     if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) end
+    if pressed(190) then
+        local ramp=level==0 and snapRamp(a,forward,flat,pieces[target],3,r,false)
+        notice,ttl=protectedRamp(ramp or candidate(spot,3,r,z),r),90
+        return
+    end
     age+=1
     if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or age>45 then
         joints(ghost)
@@ -885,7 +1010,7 @@ local function tick()
     elseif not supported(ghost) then reason="No support" end
     for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
     if reason~="Occupied" then
-        drawGrid(a,z,ghost,not reason)
+        if showGrid then drawGrid(a,z,ghost,not reason) end
         draw(ghost,reason and red or cyan)
     end
     if reason and ttl<=0 and building==0 then status=reason end
@@ -896,12 +1021,12 @@ local function tick()
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.6 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.7 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.6 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.7 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
@@ -913,8 +1038,9 @@ ui.on_hud(function()
     local x,y=w*.5,h*.5
     ui.draw_line(x-5,y,x+5,y,1,1,1,1,2)
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
-    ui.draw_rect(26,h-128,510,91,.02,.06,.12,.92,6)
-    ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
+    ui.draw_rect(26,h-156,536,119,.02,.06,.12,.92,6)
+    ui.draw_rect(26,h-156,4,119,.1,.78,1,1,1)
+    ui.draw_text(42,h-146,"P Box   , Bridge   . Protected ramp   - Grid   8 Undo",.9,.8,.55,1)
     ui.draw_text(42,h-118,string.format("3D  %s  %d/320   0: %s    %s",
         edit and "EDIT" or names[kind],count,over and "OVER" or "AHEAD",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
