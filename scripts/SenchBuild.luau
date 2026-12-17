@@ -217,7 +217,6 @@ local function hand(ped,name)
     if id and id>=0 then return position("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE","h,i32->v3",ped,id) end
 end
 local cyan={.18,.88,1,.95}
-local timber={1,.72,.38,.96}
 local blue={.06,.4,.96,.78}
 local white={1,1,1,1}
 local red={1,.26,.16,.95}
@@ -258,36 +257,170 @@ local function triangle(a,b,c,col,fill)
     end
     line(a,b,col,2) line(b,c,col,2) line(c,a,col,2)
 end
+-- Original pine palette. Plank coordinates stay attached to the piece.
+local pine={
+    {.76,.47,.25,1},{.89,.63,.36,1},{.81,.53,.30,1},
+    {.72,.43,.24,1},{.84,.57,.34,1},{.93,.69,.43,1},
+}
+local edge={.31,.16,.10,1}
+local sun={1,.82,.53,.96}
+local grain={.41,.21,.12,.58}
+local rope={.84,.68,.44,1}
+local function mix(a,b,t) return add(a,sub(b,a),t) end
+local screenHeight=1080
+local function plank(a,b,c,d,seed,detail)
+    -- a -> b along the grain. Sweep across the length to fill trapezoids.
+    local col=pine[1+seed%#pine]
+    local ax,ay=project(a)
+    local bx,by=project(b)
+    local cx,cy=project(c)
+    local dx,dy=project(d)
+    if ax and bx and cx and dx then
+        if min(ax,bx,cx,dx)>1.5 or max(ax,bx,cx,dx)<-1.5
+            or min(ay,by,cy,dy)>.53 or max(ay,by,cy,dy)<-.53 then return end
+    end
+    local function span(x,y,u,v)
+        if not x or not u then return 44 end
+        return math.sqrt((x-u)^2+(y-v)^2)*screenHeight
+    end
+    local width=max(span(ax,ay,dx,dy),span(bx,by,cx,cy))
+    local count=math.clamp(math.ceil(width/6),2,detail and 22 or 6)
+    local step=math.clamp(width/count+1,1,16)
+    for i=1,count do
+        local t=(i-.5)/count
+        line(mix(a,d,t),mix(b,c,t),col,step)
+    end
+    line(a,b,edge,2.4)
+    line(c,d,sun,1.4)
+    line(a,d,edge,1.6)
+    line(b,c,edge,1.6)
+    if not detail or width<9 then return end
+    local function uv(x,y) return mix(mix(a,b,x),mix(d,c,x),y) end
+    local k=.26+.055*(seed%9)
+    line(uv(.01,.11),uv(.98,.11),grain,1.8)
+    line(uv(.07,.82),uv(.78,.87),sun,1)
+    line(uv(.04,.40),uv(k-.09,.43),grain,1.5)
+    line(uv(k-.09,.43),uv(k,.29),grain,1.3)
+    line(uv(k,.29),uv(k+.12,.44),grain,1.3)
+    line(uv(k+.12,.44),uv(.97,.48),grain,1.3)
+    if seed%3==0 then
+        line(uv(k-.035,.5),uv(k+.045,.51),edge,3.8)
+        line(uv(k-.08,.57),uv(k,.7),grain,2)
+        line(uv(k,.7),uv(k+.11,.56),grain,2)
+    end
+    if seed%2==0 then
+        line(uv(.99,.68),uv(.86,.61),edge,1.6)
+        line(uv(.86,.61),uv(.80,.65),grain,1.2)
+    end
+end
+local function beam(a,b,detail)
+    line(a,b,edge,detail and 12 or 5)
+    line(a,b,pine[3],detail and 8 or 3)
+    if not detail then return end
+    line(a,b,sun,1.5)
+    for _,t in ipairs({.08,.88}) do
+        line(mix(a,b,t),mix(a,b,t+.046),edge,13)
+        for j=0,2 do
+            local u=t+j*.017
+            line(mix(a,b,u),mix(a,b,u+.011),rope,12)
+        end
+    end
+end
+local function timberSurface(p)
+    local delta=sub(p,cam)
+    local dist=dot(delta,delta)
+    local detail=dist<100 and #lines<6200
+    local seed=math.floor(p.x*7+p.y*13+p.z*17)+p.k
+    local function at(x,y,id) return point(p,x,y,false,id) end
+    if p.k==1 then
+        local count=detail and 12 or 6
+        for i=0,count-1 do
+            local l,r=i/count,(i+1)/count
+            local function strip(lo,hi,top,finish)
+                local a,b,c,d=at(l,lo),at(l,hi),at(r,finish or hi),at(r,top or lo)
+                plank(a,b,c,d,seed+i*5,detail)
+            end
+            local lo,hi=bounds(p.mask,l+.0001)
+            if lo then
+                local lo2,hi2=bounds(p.mask,r-.0001)
+                strip(lo,hi,lo2,hi2)
+            else
+                local start=nil
+                for j=0,3 do
+                    local on=j<3 and solid(p,(l+r)/2,(j+.5)/3)
+                    if on and not start then start=j end
+                    if not on and start then strip(start/3,j/3) start=nil end
+                end
+            end
+        end
+        -- Clip crossbars at openings, including arched doorways.
+        for _,h in ipairs({.08,.92}) do
+            local first=nil
+            for i=0,24 do
+                local filled=i<24 and solid(p,(i+.5)/24,h)
+                if filled and not first then first=i end
+                if not filled and first then beam(at(first/24,h),at(i/24,h),detail) first=nil end
+            end
+        end
+        if p.mask==0 then beam(at(.035,.12),at(.96,.88),detail) end
+        local column=doorColumn(p)
+        if column then
+            local a=at(column/3,0)
+            local _,_,f=frame(p)
+            local b=p.closed and at((column+1)/3,0) or add(a,f,S/3)
+            local function door(x,y) return add(mix(a,b,x),up,y*H*2/3) end
+            for i=0,3 do
+                plank(door(i/4,0),door(i/4,1),door((i+1)/4,1),door((i+1)/4,0),seed+i,detail)
+            end
+            beam(door(.04,.09),door(.96,.91),detail)
+            line(door(.85,.46),door(.85,.52),yellow,6)
+        end
+    elseif p.k==4 then
+        local apex=at(.5,.5)
+        local corners={at(0,0),at(1,0),at(1,1),at(0,1)}
+        local count=detail and 6 or 3
+        for i=1,4 do
+            local a,b=corners[i],corners[i%4+1]
+            for j=0,count-1 do
+                local u,v=j/count,(j+1)/count
+                plank(mix(a,apex,u),mix(b,apex,u),mix(b,apex,v),mix(a,apex,v),seed+7*i+j,detail)
+            end
+        end
+        for _,a in ipairs(corners) do beam(a,apex,detail) end
+    else
+        local count=detail and 6 or 3
+        for id=1,4 do
+            if marked(p.mask,id) then continue end
+            local x,y=(id-1)%2/2,floor((id-1)/2)/2
+            local cross=false
+            if p.route then
+                local j=table.find(p.route,id)
+                cross=j~=nil and abs(p.route[j==1 and 2 or j-1]-id)==1
+            end
+            local function tile(u,v)
+                if cross then u,v=v,u end
+                return at(x+u/2,y+v/2,id)
+            end
+            for j=0,count-1 do
+                local u,v=j/count,(j+1)/count
+                plank(tile(0,u),tile(1,u),tile(1,v),tile(0,v),seed+id*7+j,detail)
+            end
+            beam(tile(.045,0),tile(.045,1),detail)
+            if p.k==3 then beam(tile(.955,0),tile(.955,1),detail) end
+        end
+    end
+end
 local function draw(p,preview)
+    if not preview and p~=edit then return timberSurface(p) end
     local editing=p==edit
     local n=size(p)
     local flat=editing and p.k==4
     local function at(x,y,id) return point(p,x/n,y/n,flat,id) end
-    local colDoor=not editing and doorColumn(p)
-    if colDoor then
-        local a=at(colDoor,0)
-        local _,_,f=frame(p)
-        local b=p.closed and at(colDoor+1,0) or add(a,f,S/3)
-        local c,d=add(b,up,H*2/3),add(a,up,H*2/3)
-        panel(a,b,c,d,timber,{.64,.35,.15,.94},22,5)
-        line(a,c,timber,4)
-        line(add(b,up,1),add(b,up,1.12),yellow,6)
-    end
-    if not editing and p.k==1 and bounds(p.mask,.5) then
-        for j=0,31 do
-            local x=j/32
-            local lo,hi=bounds(p.mask,x+1/64)
-            local a,b=point(p,x,lo),point(p,x,hi)
-            local c,d=point(p,x+1/32,lo),point(p,x+1/32,hi)
-            line(a,b,timber,4) line(a,c,timber,3) line(b,d,timber,3)
-        end
-        return
-    end
     if not editing and p.k==4 then
         local mid=at(1,1)
         local corners={at(0,0),at(2,0),at(2,2),at(0,2)}
         for j=1,4 do
-            triangle(mid,corners[j],corners[j%4+1],preview or timber,preview and blue or {.61,.32,.13,.83})
+            triangle(mid,corners[j],corners[j%4+1],preview,blue)
         end
         return
     end
@@ -296,8 +429,8 @@ local function draw(p,preview)
             local id=1+j*n+i
             if editing or p.k==4 or not marked(p.mask,id) then
                 local a,b,c,d=at(i,j,id),at(i+1,j,id),at(i+1,j+1,id),at(i,j+1,id)
-                local col=preview or timber
-                local fill=preview and blue or {.61,.32,.13,.83}
+                local col=preview
+                local fill=blue
                 if editing then
                     col=hover==id and yellow or white
                     fill=(p.k==3 and table.find(route,id)) and yellow or marked(draft,id) and {.65,.7,.76,.9} or blue
@@ -557,6 +690,7 @@ local function tick()
     top=add(add(vec(0,0,0),up,math.cos(pitch)),flat,-math.sin(pitch))
     if not base then base=terrain(a.x,a.y,a.z) or a.z end
     if active and pressed(0x78) then physics=not physics end
+    local visible={}
     local nearest,target=19,nil
     local door,range=nil,3.8
     local fixed=a
@@ -574,11 +708,27 @@ local function tick()
         end
         if dist<36 and canMove then fixed=resolve(p,previous,fixed) end
         if dist<900 then
-            if p~=edit then draw(p,nil) end
+            if p~=edit and dot(sub(p,cam),forward)>-5 then
+                table.insert(visible,{piece=p,distance=dist})
+            end
             local t=aim(p,cam,forward,false)
             if t and t<nearest then nearest,target=t,idx end
         end
     end
+    table.sort(visible,function(l,r) return l.distance<r.distance end)
+    local batches={}
+    for _,item in ipairs(visible) do
+        if #lines>=12000 then break end
+        local first=#lines+1
+        draw(item.piece,nil)
+        table.insert(batches,{first,#lines})
+    end
+    local ordered={}
+    for i=#batches,1,-1 do
+        local batch=batches[i]
+        for j=batch[1],batch[2] do table.insert(ordered,lines[j]) end
+    end
+    lines=ordered
     if fixed~=a then
         read("ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",ped,fixed.x,fixed.y,fixed.z,false,false,false,0)
     end
@@ -667,6 +817,7 @@ vise.on_tick(tick)
 ui.on_hud(function()
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
+    screenHeight=h
     for _,l in ipairs(lines) do
         local c=l[5]
         ui.draw_line(w*.5+h*l[1],h*(.5+l[2]),w*.5+h*l[3],h*(.5+l[4]),c[1],c[2],c[3],c[4],l[6])
@@ -677,7 +828,7 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,510,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("SENCHBUILD   /   %s   %d/192    F9 Walk: %s    %s",
+    ui.draw_text(42,h-118,string.format("WOOD   /   %s   %d/192    F9 Walk: %s    %s",
         edit and "EDIT" or names[kind],#pieces,physics and "ON" or "OFF",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "Drag LMB and release to apply    RMB Reset    E Apply    Esc Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     R Rotate    LMB Build    E Edit",1,1,1,1)
