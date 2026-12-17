@@ -667,77 +667,8 @@ local function destroy(i)
     return collapse()
 end
 
--- Reserve complete groups before issuing a single world request.
-local nextGroup=0
-local function undoGroup()
-    local last=pieces[#pieces]
-    if not last then return 0 end
-    if not last.group then return destroy(#pieces) end
-    for i=#pieces,1,-1 do
-        if pieces[i].group==last.group then release(pieces[i]) table.remove(pieces,i) end
-    end
-    return collapse()
-end
-local function buildSet(set)
-    if not model then return "Loading wood" end
-    local start=#pieces
-    local cost=count
-    local function reject(reason)
-        for i=#pieces,start+1,-1 do table.remove(pieces,i) end
-        occupied={}
-        for _,q in ipairs(pieces) do register(q) end
-        return reason
-    end
-    for _,p in ipairs(set) do
-        local duplicate=false
-        for _,q in ipairs(pieces) do
-            if same(p,q) then duplicate=true break end
-        end
-        if duplicate then continue end
-        joints(p)
-        if not supported(p) then return reject("No support") end
-        p.plan=layout(p,model)
-        cost+=#p.plan
-        if cost>LIMIT or #pieces>=192 or #p.plan==0 then return reject("Panel limit") end
-        table.insert(pieces,p)
-        register(p)
-    end
-    if start==#pieces then return "Already built" end
-    nextGroup+=1
-    for i=start+1,#pieces do
-        local p=pieces[i]
-        p.group=nextGroup
-        p.assembling=true
-        rebuild(p,p.plan)
-        p.plan=nil
-    end
-    return "Queued "..(#pieces-start)
-end
 local function wallAt(deck,r)
     return candidate(add(deck,axes[r+1],S/2),1,r,deck.z)
-end
-local function boxAt(a,r,z)
-    local deck=candidate(a,2,r,z)
-    if max(abs(a.x-deck.x),abs(a.y-deck.y))>S/2-.55 then return "Move away from edge" end
-    local set={deck}
-    for i=0,3 do
-        local w=wallAt(deck,(r+i)%4)
-        if i==0 then w.mask=18 w.closed=false end
-        table.insert(set,w)
-    end
-    table.insert(set,candidate(deck,2,r,z+H))
-    table.insert(set,candidate(deck,4,r,z+H))
-    return buildSet(set)
-end
-local function protectedRamp(q,r)
-    local deck=candidate(q,2,r,q.z)
-    return buildSet({deck,candidate(deck,3,r,q.z),wallAt(deck,(r+1)%4),wallAt(deck,(r+3)%4)})
-end
-local function bridge(a,r,z)
-    local origin=candidate(a,2,r,z)
-    local set={origin}
-    for i=1,3 do table.insert(set,candidate(add(origin,axes[r+1],S*i),2,r,z)) end
-    return buildSet(set)
 end
 -- Extend the current deck, rather than snapping through it to the terrain.
 local function deckSnap(a,r,k,pitch)
@@ -874,25 +805,12 @@ local function tick()
     end
     if active and not model then loadPanel() end
     pump()
-    local unfinished={}
-    for _,q in ipairs(pieces) do
-        if q.assembling and q.remaining>0 then unfinished[q.group]=true end
-    end
-    for _,q in ipairs(pieces) do
-        if q.assembling and not unfinished[q.group] then q.assembling=nil end
-    end
     for i=#pieces,1,-1 do
         local p=pieces[i]
         if p and p.failed then
             notice,ttl=p.failed,180
             if vise.log then vise.log("SenchBuild: "..notice) end
-            if p.group and p.assembling then
-                local group=p.group
-                for j=#pieces,1,-1 do
-                    if pieces[j].group==group then release(pieces[j]) table.remove(pieces,j) end
-                end
-                collapse()
-            else destroy(i) end
+            destroy(i)
             if edit and not table.find(pieces,edit) then edit=nil end
             waitRelease=true
             break
@@ -983,7 +901,7 @@ local function tick()
         return
     end
     if pressed(46) and target then report(destroy(target)) return end
-    if pressed(56) and #pieces>0 then report(undoGroup()) return end
+    if pressed(56) and #pieces>0 then report(destroy(#pieces)) return end
     for i=1,4 do if pressed(48+i) then kind=i end end
     if pressed(55) then turn=(turn+1)%4 end
     if pressed(33) then level=min(10,level+1) end
@@ -991,8 +909,6 @@ local function tick()
     if pressed(36) then level=0 end
     local z=base+snap(a.z-base,H)+H*level
     local r=(floor(yaw/(math.pi/2)+.5)+turn)%4
-    if pressed(80) then notice,ttl=boxAt(a,r,z),90 return end
-    if pressed(188) then notice,ttl=bridge(a,r,z),90 return end
     if pressed(189) then showGrid=not showGrid end
     local spot=add(a,flat,math.clamp(4+pitch*4,1,8))
     if pitch<-.15 then
@@ -1002,11 +918,6 @@ local function tick()
     local ghost=level==0 and snapRamp(a,forward,flat,pieces[target],kind,r,over) or nil
     if not ghost and level==0 then ghost=deckSnap(a,r,kind,pitch) end
     if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) end
-    if pressed(190) then
-        local ramp=level==0 and snapRamp(a,forward,flat,pieces[target],3,r,false)
-        notice,ttl=protectedRamp(ramp or candidate(spot,3,r,z),r),90
-        return
-    end
     age+=1
     if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or age>45 then
         joints(ghost)
@@ -1046,12 +957,11 @@ ui.on_hud(function()
     local x,y=w*.5,h*.5
     ui.draw_line(x-5,y,x+5,y,1,1,1,1,2)
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
-    ui.draw_rect(26,h-156,536,119,.02,.06,.12,.92,6)
-    ui.draw_rect(26,h-156,4,119,.1,.78,1,1,1)
-    ui.draw_text(42,h-146,"P Box   , Bridge   . Protected ramp   - Grid   8 Undo",.9,.8,.55,1)
+    ui.draw_rect(26,h-128,536,91,.02,.06,.12,.92,6)
+    ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
     ui.draw_text(42,h-118,string.format("3D  %s  %d/320   0: %s    %s",
         edit and "EDIT" or names[kind],count,over and "OVER" or "AHEAD",status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
-    ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door",level),.7,.8,.93,1)
+    ui.draw_text(42,h-66,edit and "5 / 6 Templates    7 Rotate ramp    U Door after edit" or string.format("Z Exit   PgUp/Dn %+d   Home 0   Del Remove   8 Undo   U Door   - Grid",level),.7,.8,.93,1)
 end)
