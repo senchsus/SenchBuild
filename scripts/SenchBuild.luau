@@ -373,7 +373,7 @@ local function layout(p,m)
             for _,offset in ipairs(centres(diagonal/2,m.l)) do
                 local t=.25+offset/diagonal
                 local c=add(add(p,f,(t-.5)*S),up,t*H)
-                sheet(c,r,slope,max(m.w,S*(1-2*t)+m.l*math.cos(slope)),m.l)
+                sheet(c,r,slope,max(m.w,S*(1-2*t)+m.l*math.cos(slope)*.64),m.l)
             end
         end
     elseif not p.route and p.mask==0 then
@@ -408,7 +408,7 @@ local function matches(h,hash)
     return type(actual)=="string" and string.upper(actual)==string.upper(hash)
 end
 local function locate(t)
-    local a=t.pos
+    local a=t.request or t.pos
     for _,flag in ipairs({true,false}) do
         local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",a.x,a.y,a.z,.095,t.hash,0,flag)
         if matches(h,t.hash) then return h end
@@ -446,7 +446,7 @@ local function configure(t,h)
     if not pcall(native,"ENTITY::SET_ENTITY_ROTATION","h,v3,i32,b->",h,t.pitch,0,t.yaw,2,true) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",h,a.x,a.y,a.z,false,false,false,0) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,true,true,false) then return false end
-    return read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",h)~=true
+    return read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",h)==false
 end
 local function pump()
     for i=#pending,1,-1 do
@@ -470,12 +470,19 @@ local function pump()
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
             if budget==0 or #pending>=8 then return end
             local t=p.tiles[p.cursor]
-            local a=t.pos
-            if locate(t) then
-                t.busy=(t.busy or 0)+1
-                if t.busy>30 then p.failed="Blocked spawn" end
-                return
+            -- Adjacent faces can have nearly identical origins. Reserve a
+            -- vacant point before dispatch and move only the returned prop.
+            local a
+            for offset=0,8 do
+                t.request=add(t.pos,up,.24*offset)
+                local busy=false
+                for _,other in ipairs(pending) do
+                    local d=sub(t.request,other.request)
+                    if dot(d,d)<.04 then busy=true break end
+                end
+                if not busy and not locate(t) then a=t.request break end
             end
+            if not a then p.failed="Blocked spawn" return end
             local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,false)
             if ok~=1 then
                 t.tries=(t.tries or 0)+1
@@ -877,8 +884,10 @@ local function tick()
     elseif #pieces>=192 then reason="Limit"
     elseif not supported(ghost) then reason="No support" end
     for _,p in ipairs(pieces) do if same(p,ghost) then reason="Occupied" break end end
-    drawGrid(a,z,ghost,not reason)
-    draw(ghost,reason and red or cyan)
+    if reason~="Occupied" then
+        drawGrid(a,z,ghost,not reason)
+        draw(ghost,reason and red or cyan)
+    end
     if reason and ttl<=0 and building==0 then status=reason end
     if down(1) and not waitRelease and not reason then
         if not rebuild(ghost) then status="Panel limit" return end
