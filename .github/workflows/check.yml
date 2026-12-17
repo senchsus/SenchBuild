@@ -1,5 +1,5 @@
 name: Check SenchBuild
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -12,6 +12,7 @@ jobs:
       - name: Get Luau
         run: |
           curl -fsSL --retry 3 https://github.com/luau-lang/luau/releases/download/0.680/luau-ubuntu.zip -o /tmp/luau.zip
+          echo '592487720dbd6fbfa3a9f50bdc096e410243d71bf10e515d3333a81796eda75f  /tmp/luau.zip' | sha256sum -c -
           unzip -q /tmp/luau.zip -d /tmp/bin
           chmod +x /tmp/bin/luau*
       - name: Compile and run geometry tests

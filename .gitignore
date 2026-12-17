@@ -1,0 +1,24 @@
+# Local runtime
+scripts/.data/
+scripts/.disabled/
+scripts/SenchWood/
+*.log
+*.ini
+*.dmp
+*.rpf
+*.ttpf
+*.asi
+*.exe
+*.dll
+*.zip
+*.7z
+*.bak
+*.tmp
+.env
+.env.*
+*.pem
+*.key
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
