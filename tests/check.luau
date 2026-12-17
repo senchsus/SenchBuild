@@ -175,3 +175,41 @@ end
 frameKeys(33,50,1)
 assert(#pieces==0)
 print("Door, templates and floating placement checks passed")
+
+-- Wood should keep the same board colors across frames and leave cutouts clear.
+cam=vec(2.5,-5,1.8)
+forward,right,top,scale=vec(0,1,0),vec(1,0,0),up,.5
+local function material(p)
+    lines={}
+    draw(p,nil)
+    local boards={}
+    for _,l in ipairs(lines) do
+        assert(l[6]>0)
+        local idx=table.find(pine,l[5])
+        if idx then table.insert(boards,idx) end
+    end
+    assert(#boards>0,"missing wood on "..p.k)
+    return table.concat(boards)
+end
+for k=1,4 do
+    local p=candidate(vec(2,2,0),k,0,0)
+    local initial=material(p)
+    assert(initial==material(p))
+    if k==1 then
+        p.mask=16
+        material(p)
+        for _,l in ipairs(lines) do
+            local x,y=(l[1]+l[3])/2,(l[2]+l[4])/2
+            assert(abs(x)>.08 or abs(y)>.059,"wood in centre of window")
+        end
+        p.mask=18
+        p.closed=true
+        local closed=material(p)
+        p.closed=false
+        assert(closed~=material(p))
+    elseif k==3 then
+        p.route={1,3,4,2}
+        material(p)
+    end
+end
+print("Wood palette, stable boards, open window and swinging door passed")
