@@ -149,3 +149,29 @@ for k=1,4 do
     end
 end
 print("Support, cuts, 24 stair paths and roof corners passed")
+
+local doorTest=place(2,0,1,0,0)
+doorTest.mask=18
+doorTest.closed=true
+joints(doorTest)
+collapse()
+assert(resolve(doorTest,old,a).y<0)
+frameKeys(71)
+assert(not doorTest.closed and resolve(doorTest,old,a)==a)
+frameKeys()
+frameKeys(71)
+assert(doorTest.closed)
+destroy(1)
+for k=1,4 do
+    draft=0
+    route={}
+    for i=1,#patterns[k] do
+        browse(k,1)
+        if k~=3 then assert(draft==patterns[k][i%#patterns[k]+1]) end
+    end
+    assert(#route==0 and draft==0)
+end
+-- Placing one level above empty terrain must be rejected.
+frameKeys(33,50,1)
+assert(#pieces==0)
+print("Door, templates and floating placement checks passed")
