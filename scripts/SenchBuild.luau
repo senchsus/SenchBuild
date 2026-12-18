@@ -324,7 +324,6 @@ local function layout(p,m)
         local name=formName(p)
         local hash=vise.mm3_64(name)
         if read("STREAMING::IS_MODEL_VALID","u64->b",hash) then
-            read("STREAMING::REQUEST_MODEL","u64->",hash)
             return {{pos=vec(p.x,p.y,p.z),yaw=(p.r%4)*math.pi/2,pitch=0,hash=hash,form=name}}
         end
         if m.whole then
@@ -574,6 +573,7 @@ local function pump(dt)
     for i=#pending,1,-1 do
         local t=pending[i]
         t.age+=1
+        if t.form then t.elapsed=(t.elapsed or 0)+math.clamp(tonumber(dt) or 1/60,.001,.5) end
         if t.age>5 and t.age%4~=0 then continue end
         local h=locate(t)
         if h and not owned[h] and not t.spec then
@@ -602,7 +602,7 @@ local function pump(dt)
             local loaded=read("STREAMING::HAS_MODEL_LOADED","u64->b",t.hash)
             spawnLog(t,"waiting loaded="..tostring(loaded))
             if loaded==false and not t.cancelled then read("STREAMING::REQUEST_MODEL","u64->",t.hash) end
-        elseif t.age>=(t.spec and 44 or 200) then
+        elseif (t.form and (t.elapsed>=10 or t.age>=1200)) or (not t.form and t.age>=(t.spec and 44 or 200)) then
             spawnLog(t,t.cancelled and "cancelled" or "timeout")
             if t.piece then cooldown=20 end
             if not t.cancelled and t.piece then t.piece.failed="Spawn timeout" end
@@ -619,11 +619,8 @@ local function pump(dt)
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
             if budget==0 or #pending>=1 then return end
             local t=p.tiles[p.cursor]
-            if t.form and not read("STREAMING::HAS_MODEL_LOADED","u64->b",t.hash) then
-                t.loading=(t.loading or 0)+1
-                if t.loading>=60 then p.failed="Shape load timeout" end
-                return
-            end
+            -- VISE::_CREATE_OBJECT requests the model asynchronously itself.
+            -- An accepted request stays in pending until its handle arrives.
             -- Adjacent faces can have nearly identical origins. Reserve a
             -- vacant point before dispatch and move only the returned prop.
             local a
@@ -635,10 +632,12 @@ local function pump(dt)
             local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,false)
             if ok~=1 then
                 t.tries=(t.tries or 0)+1
+                if t.form and t.tries==1 and vise.log then vise.log("SenchBuild "..t.form.." spawn rejected: "..tostring(ok)) end
                 if t.tries>30 then p.failed="Spawn unavailable" end
                 return
             end
             t.age=0
+            if t.form then spawnLog(t,"spawn accepted") end
             table.insert(pending,t)
             p.cursor+=1
             budget-=1
@@ -1179,12 +1178,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.2 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.3 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.2 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.3 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()

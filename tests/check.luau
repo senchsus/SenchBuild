@@ -389,7 +389,17 @@ print("Six-sheet ramp, door reuse, staged edits and failure rollback passed")
 packEnabled=true
 local one=place(1,0,1,0,0)
 assert(rebuild(one))
+local issuedBefore=serial
+for i=1,3 do pump() if #pending>0 then break end end
+assert(serial==issuedBefore+1 and #pending==1)
+local delayedId=tostring(serial)
+local delayedObject=fake[delayedId]
+fake[delayedId]=nil
+for i=1,220 do pump(1/60) end
+assert(serial==issuedBefore+1 and #pending==1 and not one.failed)
+fake[delayedId]=delayedObject
 settle()
+print("Cold model request and single dispatch passed")
 assert(count==1 and #one.tiles==1)
 local original=one.tiles[1].handle
 local window=table.clone(one)
