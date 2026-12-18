@@ -350,6 +350,7 @@ do
     keys.slope=nil
     print("Slope placement and ground support passed")
 end
+do
 local wallEdit=place(1,0,1,0,0)
 assert(rebuild(wallEdit))
 settle()
@@ -396,6 +397,7 @@ settle()
 assert(not next(fake) and count==0)
 print("Six-sheet ramp, door reuse, staged edits and failure rollback passed")
 
+end
 packEnabled=true
 local one=place(1,0,1,0,0)
 assert(rebuild(one))
