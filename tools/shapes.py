@@ -3,7 +3,7 @@ import json
 import struct
 import sys
 from pathlib import Path
-from math import sqrt
+from math import sqrt, acos, degrees
 
 out = Path("shapes")
 out.mkdir(exist_ok=True)
@@ -14,11 +14,54 @@ parts = []
 base = 1
 name = None
 
+def collision():
+    # RAGE9 geometry primitive array. The resource header, BVH and materials
+    # are separate from these records. Keep each closed solid's indices local
+    # to its own vertex range to avoid cross-linking coincident faces.
+    assert len(verts)<32768 and len(faces)<65535
+    directed = {}
+    planes = []
+    def dot(u,v):
+        return sum(a*b for a,b in zip(u,v))
+    for i,face in enumerate(faces):
+        a,b,c = (verts[k] for k in face)
+        u,v = [[y-x for x,y in zip(a,p)] for p in (b,c)]
+        n = [u[j-2]*v[j-1]-u[j-1]*v[j-2] for j in range(3)]
+        length = sqrt(dot(n,n))
+        assert length > 1e-10
+        normal = [x/length for x in n]
+        planes.append((normal,dot(normal,a)))
+        for k,x in enumerate(face):
+            pair = x,face[(k+1)%3]
+            assert pair not in directed
+            directed[pair] = i
+    raw = bytearray()
+    for i,face in enumerate(faces):
+        n,d = planes[i]
+        links, angles = [], []
+        for k,x in enumerate(face):
+            other = directed[face[(k+1)%3],x]
+            links.append(other)
+            far = next(v for v in faces[other] if v not in face)
+            angle = 0
+            if dot(n,verts[far])-d < -1e-6:
+                delta = degrees(acos(max(-1,min(1,dot(n,planes[other][0])))))
+                if delta>0:
+                    angle = max(1,min(254,int(delta*255/180)))
+            angles.append(angle)
+        raw.extend(struct.pack("<4B6H",*angles,0,*face,*links))
+    rows = list(struct.iter_unpack("<4B6H",raw))
+    for i,row in enumerate(rows):
+        assert row[3]==0 and list(row[4:7])==faces[i]
+        assert all(i in rows[j][7:] for j in row[7:])
+    (out/(name+".primitives.bin")).write_bytes(raw)
+
 def save():
     if not name:
         return
     assert name not in names and parts and faces
     names.add(name)
+    collision()
     # Physics coordinates use the game's Z-up frame. Never hull across a gap.
     hulls = [verts[a:b] for a,b in zip(parts, parts[1:]+[len(verts)])]
     assert all(len(h) in (6,8) for h in hulls)
@@ -74,4 +117,4 @@ for line in sys.stdin:
     last = row[0]
 save()
 assert len(names)==614, len(names)
-print("GLB and convex hull checks passed",len(names))
+print("GLB, closed hull and RAGE9 triangle record checks passed",len(names))
