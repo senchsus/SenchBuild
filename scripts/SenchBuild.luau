@@ -426,9 +426,24 @@ local function matches(h,hash)
 end
 local function locate(t)
     local a=t.request or t.pos
-    for _,flag in ipairs({true,false}) do
-        local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",a.x,a.y,a.z,t.spec and .095 or .36,t.hash,0,flag)
-        if matches(h,t.hash) then return h end
+    -- Some queries use the centre of the unrotated drawable, while
+    -- GET_ENTITY_COORDS returns the anchor. Preflight both before spawning.
+    if t.form and not t.anchorChecked then
+        t.anchorChecked=true
+        local low,high=buffer.create(32),buffer.create(32)
+        if pcall(native,"MISC::GET_MODEL_DIMENSIONS","u64,buf,buf->",t.hash,low,high) then
+            local function mid(i) return (buffer.readf32(low,i)+buffer.readf32(high,i))*.5 end
+            local c=vec(mid(0),mid(4),mid(8))
+            if dot(c,c)>.04 and dot(c,c)<16 then t.centerOffset=c end
+        end
+        if not t.centerOffset and t.form=="sb09_1_0" then t.centerOffset=vec(0,.045,H*.5) end
+    end
+    for i=1,t.centerOffset and 2 or 1 do
+        local q=i==1 and a or add(a,t.centerOffset,1)
+        for _,flag in ipairs({true,false}) do
+            local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",q.x,q.y,q.z,t.spec and .095 or .36,t.hash,0,flag)
+            if matches(h,t.hash) then return h end
+        end
     end
 end
 local function erase(t)
@@ -1170,6 +1185,9 @@ local function tick(dt)
         if reason and building==0 then status=reason
         elseif ghost.edge then status=(building>0 and ("Build "..building.."  ") or "").."Edge locked" end
     end
+    if click and vise.log then
+        vise.log("SenchBuild placement "..names[kind].." "..(reason or (waitRelease and "release button" or "queued")))
+    end
     if reason=="Wait" and down(1) then waitRelease=true end
     if down(1) and not waitRelease and not reason then
         if not rebuild(ghost) then status="Panel limit" waitRelease=true return end
@@ -1178,12 +1196,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.3 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.4 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.3 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.4 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()

@@ -19,6 +19,10 @@ local vise={
         if name=="STREAMING::HAS_MODEL_LOADED" and x:sub(1,5)=="sb09_" then return false end
         if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
         if name=="MISC::GET_MODEL_DIMENSIONS" then
+            if x:sub(1,7)=="sb09_1_" then
+                buffer.writef32(z,8,2.63672)
+                return
+            end
             buffer.writef32(y,0,-.834) buffer.writef32(y,4,-1.25)
             buffer.writef32(z,0,.834) buffer.writef32(z,4,1.25) buffer.writef32(z,8,.13)
             return
@@ -30,7 +34,8 @@ local vise={
         end
         if name=="OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
             for h,t in pairs(fake) do
-                if (x-t.x)^2+(y-t.y)^2+(z-t.z)^2<out*out then return h end
+                local centre=t.model:sub(1,7)=="sb09_1_" and 1.31836 or 0
+                if (x-t.x)^2+(y-t.y)^2+(z-t.z-centre)^2<out*out then return h end
             end
             return
         end
