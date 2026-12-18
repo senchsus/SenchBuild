@@ -25,3 +25,13 @@ jobs:
           name: SenchBuild
           path: scripts/SenchBuild.luau
           retention-days: 7
+
+      - name: Export form geometry and convex bounds
+        run: |
+          set -o pipefail
+          /tmp/bin/luau /tmp/test.luau -a export | python3 tools/shapes.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SenchBuild-shapes-source
+          path: shapes/
+          retention-days: 14
