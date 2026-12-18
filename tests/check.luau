@@ -340,6 +340,16 @@ print("Slow frames, reserved spawn and delayed panel recovery passed")
 model.w,model.l=1.220704,2.49902
 S=model.w*3
 H=S*.72
+do
+    keys.slope=true
+    local slopeWall=candidate(vec(1,0,0),1,0,0)
+    fitGround(slopeWall,0)
+    joints(slopeWall)
+    close(slopeWall.z,-.96+.12*S+.035)
+    assert(slopeWall.root and #slopeWall.groundSamples==3)
+    keys.slope=nil
+    print("Slope placement and ground support passed")
+end
 local wallEdit=place(1,0,1,0,0)
 assert(rebuild(wallEdit))
 settle()

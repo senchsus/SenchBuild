@@ -54,7 +54,7 @@ local vise={
         if name=="ENTITY::SET_ENTITY_COLLISION" then fake[x].collision=y end
         if name=="ENTITY::GET_ENTITY_COLLISION_DISABLED" then return not fake[x].collision end
         if name=="OBJECT::DELETE_OBJECT" then fake[buffer.tostring(x)]=nil end
-        if name=="MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then buffer.writef32(out,0,0) return true end
+        if name=="MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then buffer.writef32(out,0,keys.slope and -.96+.12*x or 0) return true end
         if name=="PLAYER::PLAYER_PED_ID" then return 1 end
         if name=="ENTITY::GET_ENTITY_COORDS" then
             local obj=fake[x]

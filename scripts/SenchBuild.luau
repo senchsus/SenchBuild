@@ -198,7 +198,7 @@ local cyan={.18,.88,1,.95}
 local blue={.06,.4,.96,.78}
 local white={1,1,1,1}
 local red={1,.26,.16,.95}
-local grid={.35,.86,1,.35}
+local grid={.35,.86,1,.72}
 local yellow={1,.86,.14,1}
 local lines={}
 local cam,forward,right,top,scale
@@ -756,6 +756,14 @@ local function joints(p)
     p.keys=keys
     p.root=false
     if p.edge then return end
+    if p.groundSamples then
+        for _,v in ipairs(p.groundSamples) do
+            if abs(v.z-p.z)>.66 then continue end
+            for _,a in ipairs(low) do
+                if abs(a.x-v.x)<.001 and abs(a.y-v.y)<.001 then p.root=true return end
+            end
+        end
+    end
     -- Limit native calls on a failed ground search. Preserve earlier probes on edits.
     p.probes=p.probes or {}
     for j=1,#low,max(1,math.ceil(#low/4)) do
@@ -998,14 +1006,53 @@ local function finish()
 end
 -- Terrain samples are cached only for the current neighbourhood.
 local previewPiece,age=nil,0
+local function fitGround(p,playerZ)
+    -- Only free placements reach this path. Prefer nearby shared edges.
+    local probes={}
+    local highest,lowest
+    local samples=p.k==1 and {{0,0},{.5,0},{1,0}} or
+        {{0,0},{1,0},{1,1},{0,1},{.5,.5}}
+    for _,uv in ipairs(samples) do
+        local v=point(p,uv[1],uv[2],true)
+        local g=terrain(v.x,v.y,playerZ)
+        if g and abs(g-playerZ)<H*.49 then
+            table.insert(probes,vec(v.x,v.y,g))
+            highest=max(highest or g,g)
+            lowest=min(lowest or g,g)
+        end
+    end
+    if not highest then return end
+    p.groundSamples=probes
+    local desired=highest+(highest-lowest>.025 and .035 or 0)
+    local best=.68
+    for _,q in ipairs(pieces) do
+        local dz=abs(q.z-desired)
+        if dz<best and abs(q.x-p.x)<=S+.01 and abs(q.y-p.y)<=S+.01 then
+            if q.z>=highest-.09 or (q.x==p.x and q.y==p.y) then
+                desired=q.z
+                best=0
+            end
+        end
+    end
+    p.z=desired
+    p.probes={}
+    for _,v in ipairs(probes) do
+        p.probes[string.format("%.3f/%.3f",v.x,v.y)]=v.z
+    end
+end
 local function drawGrid(p,allowed,extra)
     local color=allowed and cyan or red
     local corners={point(p,0,0),point(p,1,0),point(p,1,1),point(p,0,1)}
     for j,a in ipairs(corners) do
         local b=corners[j%4+1]
-        line(a,b,color,1.8)
-        line(a,add(a,sub(b,a),.08),color,3.8)
+        line(a,b,{.015,.035,.06,.85},4.4)
+        line(a,b,color,2.4)
         if p.k==4 then line(a,point(p,.5,.5),color,1.4) end
+    end
+    if p.groundSamples then
+        for _,v in ipairs(p.groundSamples) do
+            if p.z-v.z>.14 then line(v,vec(v.x,v.y,p.z),grid,1.7) end
+        end
     end
     if extra then
         line(point(p,.5,0),point(p,.5,1),grid,1)
@@ -1162,13 +1209,17 @@ local function tick(dt)
     end
     local ghost=level==0 and snapRamp(a,forward,flat,pieces[target],kind,r,over) or nil
     if not ghost and level==0 then ghost=deckSnap(a,r,kind,pitch) end
-    if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) end
+    if ghost then z=ghost.z else ghost=candidate(spot,kind,r,z) ghost.free=level==0 end
     if ghost.edge then
         local step=dot(sub(ghost,ghost.edge),axes[ghost.direction+1])
         edgeLabel=kind==1 and "LIP" or step<0 and "OVER" or "AHEAD"
     else edgeLabel=over and "FLIP" or "AUTO" end
     age+=1
-    if not previewPiece or not same(ghost,previewPiece) or ghost.r~=previewPiece.r or ghost.direction~=previewPiece.direction or age>90 then
+    if not previewPiece or not same(ghost,previewPiece.source or previewPiece) or ghost.free~=previewPiece.free or ghost.r~=previewPiece.r or ghost.direction~=previewPiece.direction or age>45 then
+        if ghost.free then
+            ghost.source=table.clone(ghost)
+            fitGround(ghost,a.z)
+        end
         joints(ghost)
         previewPiece,age=ghost,0
     else ghost=previewPiece end
