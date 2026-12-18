@@ -1,4 +1,5 @@
 """Convert the Luau geometry stream into one GLB and convex bounds per edit."""
+from bounds import sections
 import json
 import struct
 import sys
@@ -62,11 +63,15 @@ def save():
     assert name not in names and parts and faces
     names.add(name)
     collision()
+    info,vertices,frame,nodes = sections(verts,faces)
+    (out/(name+".vertices.bin")).write_bytes(vertices)
+    (out/(name+".bvh-frame.bin")).write_bytes(frame)
+    (out/(name+".nodes.bin")).write_bytes(nodes)
     # Physics coordinates use the game's Z-up frame. Never hull across a gap.
     hulls = [verts[a:b] for a,b in zip(parts, parts[1:]+[len(verts)])]
     assert all(len(h) in (6,8) for h in hulls)
     (out/(name+".bounds.json")).write_text(json.dumps(dict(
-        name=name, units="m", up="Z", convexHulls=hulls)))
+        name=name, units="m", up="Z", geometry=info, convexHulls=hulls)))
     pos, normals = [], []
     for face in faces:
         assert all(0 <= i < len(verts) for i in face)
@@ -117,4 +122,4 @@ for line in sys.stdin:
     last = row[0]
 save()
 assert len(names)==614, len(names)
-print("GLB, closed hull and RAGE9 triangle record checks passed",len(names))
+print("GLB, collision records, vertex precision and BVH traversal checks passed",len(names))
