@@ -40,6 +40,10 @@ end
 frameKeys(117,120,219,221)
 assert(not active and hint>0 and not model)
 frameKeys(90)
+for i=1,36 do frameKeys() end
+assert(not model and not allowPanels and #pieces==0)
+frameKeys(79)
+frameKeys()
 frameKeys()
 assert(model)
 assert(active and draws>0)

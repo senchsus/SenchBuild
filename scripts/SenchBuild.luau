@@ -260,14 +260,26 @@ local function measure(hash)
         and d.z>.008 and d.z<.34 and abs(a.x+b.x)<4 and abs(a.y+b.y)<4 and abs(b.z)<1) then return end
     return {hash=hash,w=d.x,l=d.y,x=(a.x+b.x)/2,y=(a.y+b.y)/2,z=b.z}
 end
+local allowPanels=false
+local checkIn=0
 local function loadPanel()
+    if not allowPanels and checkIn>0 then checkIn-=1 return end
+    checkIn=29
     if model then return end
-    if read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_3_0")) then
+    if read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_1_0"))
+        and read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_3_0")) then
         S=3.662112
         H=S*.72
         model={whole=true}
         loading=nil
         if vise.log then vise.log("SenchBuild: single-object pack available") end
+        return
+    end
+    if not allowPanels then
+        if checkIn==29 and not loading then
+            if vise.log then vise.log("SenchBuild: waiting for am_electronics.ztyp - no automatic panels") end
+            loading={waiting=true}
+        end
         return
     end
     if loading then
@@ -1075,8 +1087,10 @@ local function tick(dt)
     end
     if not active then return end
     if building>0 and ttl<=0 then status="Building "..building end
-    if not model then status=loading and "Loading wood" or "No panel - O retry" end
+    if not model then status=not allowPanels and "Waiting for wood pack | O: legacy" or loading and "Loading wood" or "No panel - O retry" end
     if pressed(79) and #pieces==0 and #pending==0 and #retire==0 then
+        allowPanels=true
+        checkIn=0
         if not model or choice>=#models then choice=0 end
         loading,model,previewPiece=nil,nil,nil
         waitRelease=true
@@ -1165,12 +1179,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.1 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.2 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.1 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.2 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
@@ -1184,7 +1198,7 @@ ui.on_hud(function()
     ui.draw_line(x,y-5,x,y+5,1,1,1,1,2)
     ui.draw_rect(26,h-128,536,91,.02,.06,.12,.92,6)
     ui.draw_rect(26,h-128,4,91,.1,.78,1,1,1)
-    ui.draw_text(42,h-118,string.format("3D  %s  %d/120   0: %s    %s",
+    ui.draw_text(42,h-118,string.format("%s  %s  %d/120   0: %s    %s",model and (model.whole and "WOOD" or "LEGACY") or "PACK",
         edit and "EDIT" or names[kind],count,edgeLabel,status),.4,.88,1,1)
     ui.draw_text(42,h-92,edit and "LMB/M Drag    RMB/N Reset    T Apply    9 Cancel"
         or "1 Wall   2 Floor   3 Ramp   4 Roof     7 Rotate    LMB/M Build    T Edit",1,1,1,1)
