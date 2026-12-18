@@ -51,6 +51,7 @@ end
 frameKeys(77)
 frameKeys(77)
 assert(#pieces==1 and pieces[1].y==5)
+for i=1,50 do pump() end
 frameKeys(84)
 assert(edit==pieces[1])
 frameKeys(1)
@@ -160,10 +161,14 @@ doorTest.mask=18
 doorTest.closed=true
 joints(doorTest)
 collapse()
+assert(rebuild(doorTest))
+for i=1,50 do pump() end
 frameKeys(85)
+for i=1,50 do frameKeys() end
 assert(not doorTest.closed)
 frameKeys()
 frameKeys(85)
+for i=1,50 do frameKeys() end
 assert(doorTest.closed)
 destroy(1)
 for k=1,4 do
@@ -326,3 +331,53 @@ for i=1,40 do pump() end
 assert(fake.foreign and not owned.foreign)
 fake.foreign=nil
 print("Slow frames, reserved spawn and delayed panel recovery passed")
+
+-- Dimensions measured in VISE with the default plywood sheet.
+model.w,model.l=1.220704,2.49902
+S=model.w*3
+H=S*.72
+local wallEdit=place(1,0,1,0,0)
+assert(rebuild(wallEdit))
+settle()
+local issued=serial
+local open=table.clone(wallEdit)
+open.mask=18
+open.closed=false
+assert(changeShape(wallEdit,open))
+assert(not wallEdit.swap and #wallEdit.tiles==5)
+for i=1,20 do
+    local q=table.clone(wallEdit)
+    q.closed=not q.closed
+    assert(changeShape(wallEdit,q) and not wallEdit.swap)
+    for _,t in ipairs(wallEdit.tiles) do
+        assert(owned[t.handle]==t and fake[t.handle].collision and fake[t.handle].visible~=false)
+    end
+end
+assert(serial==issued and count==6 and #retire==0)
+destroy(1)
+settle()
+assert(count==0 and not next(fake))
+local rampEdit=place(1,1,3,0,0)
+assert(rebuild(rampEdit))
+settle()
+assert(#rampEdit.tiles==6)
+local q=table.clone(rampEdit)
+q.route={1,2,4,3}
+q.mask=routeMask(q.route)
+assert(changeShape(rampEdit,q) and rampEdit.swap)
+local oldTiles=rampEdit.tiles
+assert(#oldTiles==6)
+for i=1,30 do pump() end
+for _,t in ipairs(oldTiles) do assert(fake[t.handle].collision and fake[t.handle].visible~=false) end
+rampEdit.swap.failed="mock timeout"
+commitShape(rampEdit)
+assert(rampEdit.tiles==oldTiles and not rampEdit.route and count==6)
+settle()
+assert(changeShape(rampEdit,q))
+for i=1,30 do pump() end
+commitShape(rampEdit)
+assert(rampEdit.route and #rampEdit.tiles==8)
+destroy(1)
+settle()
+assert(not next(fake) and count==0)
+print("Six-sheet ramp, door reuse, staged edits and failure rollback passed")

@@ -246,7 +246,7 @@ end
 local pieces={}
 -- Static world panels. Only use models the game reports as available, measured
 -- in their own local coordinate system. Never move or freeze the player.
-local models={"prop_am_plywood_01a","prop_am_scaffold_platform_01b","prop_am_wood_planks_01a","prop_am_pallet_01a"}
+local models={"prop_am_plywood_01a","prop_am_scaffold_platform_01b","prop_am_wood_planks_01a"}
 local model,loading,choice=nil,nil,0
 local function measure(hash)
     local low,high=buffer.create(32),buffer.create(32)
@@ -268,7 +268,7 @@ local function loadPanel()
             model=measure(loading.hash)
             if model then
                 local short,long=min(model.w,model.l),max(model.w,model.l)
-                S=long>=1.8 and min(5,2*long,4*short) or min(3.9,3*short)
+                S=long>=1.8 and min(5,2*long,3*short) or min(3.9,3*short)
                 H=S*.72
             end
             if model and vise.log then vise.log("SenchBuild panel: "..models[choice].." "..model.w.." x "..model.l) end
@@ -313,14 +313,32 @@ local function layout(p,m)
     local diagonal=math.sqrt(S*S+H*H)
     if p.k==1 then
         local door=doorColumn(p)
-        if p.mask==0 then
+        if p.mask==0 or (p.closed and door and p.mask==9*2^door) then
             sheet(point(p,.5,.5),p.r,math.pi/2,S,H)
         else
+            -- Cover continuous runs with full sheets instead of one per cell.
             for x=0,2 do
-                for y=0,2 do
-                    local u,v=(x+.5)/3,(y+.5)/3
-                    if solid(p,u,v) or (p.closed and door==x and y<2) then
-                        sheet(point(p,u,v),p.r,math.pi/2,S/3,H/3)
+                local u=(x+.5)/3
+                local start
+                for y=0,3 do
+                    if y<3 and (solid(p,u,(y+.5)/3) or (p.closed and door==x and y<2)) then
+                        start=start or y
+                    elseif start then
+                        local c=point(p,u,(start+y)/6)
+                        if y-start==1 and m.w<m.l then
+                            -- Turn a short lintel sideways; keep its ends inside the wall.
+                            local f=axes[p.r+1]
+                            local side=vec(f.y,-f.x,0)
+                            local off=max(0,(m.l-S/3)/2)
+                            c=add(add(c,side,(1-x)*off),up,(1-start)*max(0,(m.w-H/3)/2))
+                            for _,v in ipairs(centres(S/3,m.l)) do
+                                local a=add(add(add(c,up,-m.x),side,v-m.y),f,m.z)
+                                table.insert(out,{pos=a,yaw=((p.r+3)%4)*math.pi/2,pitch=0,roll=-math.pi/2,hash=m.hash})
+                            end
+                        else
+                            sheet(c,p.r,math.pi/2,S/3,H*(y-start)/3)
+                        end
+                        start=nil
                     end
                 end
             end
@@ -335,10 +353,13 @@ local function layout(p,m)
                 sheet(c,r,slope,max(m.w,S*(1-2*t)+m.l*math.cos(slope)*.64),m.l)
             end
         end
+    elseif p.k==4 and (p.mask==3 or p.mask==5 or p.mask==10 or p.mask==12) then
+        local turn=({[3]=2,[5]=1,[10]=3,[12]=0})[p.mask]
+        sheet(point(p,.5,.5),p.r+turn,slope,S,diagonal)
     elseif not p.route and p.mask==0 then
         sheet(point(p,.5,.5),p.r,p.k==3 and slope or 0,S,p.k==3 and diagonal or S)
     else
-        local n=p.k==4 and 4 or 2
+        local n=2
         for j=0,n-1 do
             for i=0,n-1 do
                 local x,y=(i+.5)/n,(j+.5)/n
@@ -383,6 +404,8 @@ local function erase(t)
     end
 end
 local function release(p)
+    if p.swap then release(p.swap) p.swap=nil end
+    if p.reserve then release(p.reserve) p.reserve=nil end
     if not p.tiles then return end
     for _,t in ipairs(p.tiles) do t.cancelled=true if t.handle then table.insert(retire,t) end end
     count-=#p.tiles
@@ -406,7 +429,7 @@ local function configure(t,h)
     read("OBJECT::_SET_OBJECT_ENABLE_DAMAGE","h,b->",h,false)
     read("OBJECT::_SET_OBJECT_ENABLE_FRAGMENT_BREAKING","h,b->",h,false)
     if not pcall(native,"ENTITY::FREEZE_ENTITY_POSITION","h,b->",h,true) then return false end
-    if not pcall(native,"ENTITY::SET_ENTITY_ROTATION","h,v3,i32,b->",h,t.pitch,0,t.yaw,2,true) then return false end
+    if not pcall(native,"ENTITY::SET_ENTITY_ROTATION","h,v3,i32,b->",h,t.pitch,t.roll or 0,t.yaw,2,true) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_COORDS_NO_OFFSET","h,v3,b,b,b,f32->",h,a.x,a.y,a.z,false,false,false,0) then return false end
     if not pcall(native,"ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,true,true,false) then return false end
     return read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",h)==false
@@ -417,7 +440,7 @@ local function audit(a)
     if #pieces==0 or #pending>=1 then return end
     auditIndex=auditIndex%#pieces+1
     local p=pieces[auditIndex]
-    if not p.tiles or p.remaining~=0 or p.failed then return end
+    if p.swap or not p.tiles or p.remaining~=0 or p.failed then return end
     local delta=sub(a,p)
     if dot(delta,delta)>18*18 then return end
     p.audit=(p.audit or 0)%#p.tiles+1
@@ -433,7 +456,7 @@ local function audit(a)
     if t.misses<2 then return end
     if t.handle and owned[t.handle]==t then owned[t.handle]=nil end
     table.remove(p.tiles,p.audit)
-    table.insert(p.tiles,{pos=t.pos,pitch=t.pitch,yaw=t.yaw,hash=t.hash,piece=p})
+    table.insert(p.tiles,{pos=t.pos,pitch=t.pitch,roll=t.roll,yaw=t.yaw,hash=t.hash,piece=p})
     p.cursor=#p.tiles
     p.remaining=1
 end
@@ -528,6 +551,11 @@ local function pump(dt)
             if t.cancelled then erase(t)
             elseif t.spec then
                 if not mount(t,h) then spawnLog(t,'attach failed') erase(t) else spawnLog(t,'attach requested') end
+            elseif t.piece.staging then
+                read("ENTITY::FREEZE_ENTITY_POSITION","h,b->",h,true)
+                read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,false,false,false)
+                read("ENTITY::SET_ENTITY_VISIBLE","h,b->",h,false)
+                t.piece.remaining-=1
             elseif configure(t,h) then
                 t.piece.remaining-=1
                 if t.piece.remaining==0 then spawnLog(t,"ready") end
@@ -549,7 +577,8 @@ local function pump(dt)
     cooldown=3
     if requestHand() then return end
     local budget=1
-    for _,p in ipairs(pieces) do
+    for _,owner in ipairs(pieces) do
+        local p=owner.swap or owner
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
             if budget==0 or #pending>=1 then return end
             local t=p.tiles[p.cursor]
@@ -791,26 +820,115 @@ local function browse(k,delta)
     if k==3 then route=table.clone(nextShape) draft=0 else draft=nextShape end
     paint=nil
 end
+-- Prepare only the missing handles. Keep both support and collisions live
+-- until the replacement can be applied in a single script tick.
+local function park(t)
+    read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",t.handle,false,false,false)
+    read("ENTITY::SET_ENTITY_VISIBLE","h,b->",t.handle,false)
+end
+local function commitShape(p)
+    local tx=p.swap
+    if not tx or tx.remaining>0 and not tx.failed then return end
+    p.swap=nil
+    local function abort()
+        release(tx)
+        notice,ttl="Edit cancelled - original kept",120
+    end
+    if tx.failed then abort() return end
+    local pool,used={},{}
+    for _,list in ipairs({p.tiles,p.reserve and p.reserve.tiles or {},tx.tiles}) do
+        for _,t in ipairs(list) do
+            if owned[t.handle]~=t or not matches(t.handle,t.hash) then abort() return end
+            table.insert(pool,t)
+        end
+    end
+    local result=tx.result
+    for _,t in ipairs(result) do
+        for _,old in ipairs(p.tiles) do
+            if used[old] or old.pitch~=t.pitch or old.roll~=t.roll or old.yaw~=t.yaw then continue end
+            local d=sub(t.pos,old.pos)
+            if dot(d,d)<.000001 then
+                used[old]=true
+                t.handle=old.handle
+                break
+            end
+        end
+    end
+    local idx=1
+    for _,t in ipairs(result) do
+        if t.handle then continue end
+        while used[pool[idx]] do idx+=1 end
+        local old=pool[idx]
+        used[old]=true
+        t.handle=old.handle
+        if not configure(t,t.handle) then
+            for _,a in ipairs(p.tiles) do configure(a,a.handle) end
+            if p.reserve then for _,a in ipairs(p.reserve.tiles) do park(a) end end
+            abort()
+            return
+        end
+        read("ENTITY::SET_ENTITY_VISIBLE","h,b->",t.handle,true)
+    end
+    local spare={}
+    for _,old in ipairs(pool) do
+        if used[old] then continue end
+        park(old)
+        if #spare<6 then old.piece=p table.insert(spare,old)
+        else table.insert(retire,old) count-=1 end
+    end
+    p.reserve=#spare>0 and {tiles=spare} or nil
+    for _,t in ipairs(result) do owned[t.handle]=t t.piece=p end
+    p.tiles,p.cursor=result,#result+1
+    local q=tx.shape
+    p.mask,p.closed,p.r,p.route=q.mask,q.closed,q.r,q.route
+    joints(p)
+    report(collapse())
+end
+local function changeShape(p,q)
+    if p.swap or p.remaining~=0 or p.failed then return false end
+    local result=layout(q,model)
+    if #result==0 then return false end
+    for _,other in ipairs(pieces) do
+        if other~=p and other.reserve and not other.swap then
+            release(other.reserve)
+            other.reserve=nil
+        end
+    end
+    if p.reserve then
+        for _,t in ipairs(p.reserve.tiles) do
+            if not matches(t.handle,t.hash) then release(p.reserve) p.reserve=nil break end
+        end
+    end
+    local have=#p.tiles+(p.reserve and #p.reserve.tiles or 0)
+    local extra=max(0,#result-have)
+    if count+#retire+extra>LIMIT then return false end
+    local tx={shape=q,result=result,staging=true,tiles={},cursor=1,remaining=extra}
+    for i=1,extra do
+        local t=result[have+i]
+        table.insert(tx.tiles,{pos=t.pos,hash=t.hash,piece=tx})
+    end
+    count+=extra
+    p.swap=tx
+    commitShape(p)
+    return true
+end
 local function finish()
     if edit.k==3 then
         if #route==1 then status="Select 2-4 adjacent tiles" return end
         draft=#route>0 and routeMask(route) or 0
     end
     if valid(edit,draft) then
-        local prior=table.clone(edit)
-        edit.mask=draft
-        edit.closed=doorColumn(edit)~=nil
-        if edit.k==3 then
-            edit.route=#route>0 and table.clone(route) or nil
-            edit.r=rotation
+        local q=table.clone(edit)
+        q.mask=draft
+        q.closed=doorColumn(q)~=nil
+        if q.k==3 then
+            q.route=#route>0 and table.clone(route) or nil
+            q.r=rotation
         end
-        if not rebuild(edit) then
-            edit.mask,edit.closed,edit.route,edit.r=prior.mask,prior.closed,prior.route,prior.r
-            status="Panel limit"
+        if not changeShape(edit,q) then
+            status="Building or panel limit"
             return
         end
-        joints(edit)
-        report(collapse())
         edit=nil
         paint=nil
     else
@@ -858,6 +976,11 @@ local function tick(dt)
     pump(dt)
     for i=#pieces,1,-1 do
         local p=pieces[i]
+        if p and p.swap and (p.swap.remaining==0 or p.swap.failed) then
+            commitShape(p)
+            if edit and not table.find(pieces,edit) then edit=nil end
+            break
+        end
         if p and p.failed then
             notice,ttl=p.failed,180
             if vise.log then vise.log("SenchBuild: "..notice) end
@@ -904,15 +1027,16 @@ local function tick(dt)
                 if distance<range then door,range=p,distance end
             end
         end
-        building+=p.remaining or 0
+        building+=p.swap and p.swap.remaining or p.remaining or 0
         if dist<900 then
             local t=aim(p,cam,forward,false)
             if t and t<nearest then nearest,target=t,idx end
         end
     end
     if pressed(85) and door and not edit and model then
-        door.closed=not door.closed
-        if not rebuild(door) then door.closed=not door.closed end
+        local q=table.clone(door)
+        q.closed=not door.closed
+        if not changeShape(door,q) then status="Building or panel limit" end
     end
     if not active then return end
     if building>0 and ttl<=0 then status="Building "..building end
@@ -951,6 +1075,7 @@ local function tick(dt)
         return
     end
     if e and target then
+        if pieces[target].swap or pieces[target].remaining~=0 then status='Building' return end
         edit=pieces[target]
         draft=edit.mask
         route=table.clone(edit.route or {})
@@ -1005,12 +1130,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.8.1 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.8.1 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
