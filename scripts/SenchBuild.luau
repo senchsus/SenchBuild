@@ -294,7 +294,20 @@ local function centres(length,span)
     end
     return out
 end
+-- Optional RAGE9 pack. Each form has its own archetype and collision.
+local function formName(p)
+    local key=p.route and table.concat(p.route) or tostring(p.mask)
+    return "sb09_"..p.k.."_"..key..(p.closed and "c" or "")
+end
 local function layout(p,m)
+    if abs(S-3.662112)<.001 then
+        local name=formName(p)
+        local hash=vise.mm3_64(name)
+        if read("STREAMING::IS_MODEL_VALID","u64->b",hash) then
+            read("STREAMING::REQUEST_MODEL","u64->",hash)
+            return {{pos=vec(p.x,p.y,p.z),yaw=(p.r%4)*math.pi/2,pitch=0,hash=hash,form=name}}
+        end
+    end
     local out={}
     local function sheet(center,r,pitch,width,length)
         local f=axes[r%4+1]
@@ -330,7 +343,7 @@ local function layout(p,m)
                             local f=axes[p.r+1]
                             local side=vec(f.y,-f.x,0)
                             local off=max(0,(m.l-S/3)/2)
-                            c=add(add(c,side,(1-x)*off),up,(1-start)*max(0,(m.w-H/3)/2))
+                            c=add(add(c,side,(1-x)*off),up,(door==x and start==2) and max(0,1.96+m.w/2-5*H/6) or (1-start)*max(0,(m.w-H/3)/2))
                             for _,v in ipairs(centres(S/3,m.l)) do
                                 local a=add(add(add(c,up,-m.x),side,v-m.y),f,m.z)
                                 table.insert(out,{pos=a,yaw=((p.r+3)%4)*math.pi/2,pitch=0,roll=-math.pi/2,hash=m.hash})
@@ -456,7 +469,7 @@ local function audit(a)
     if t.misses<2 then return end
     if t.handle and owned[t.handle]==t then owned[t.handle]=nil end
     table.remove(p.tiles,p.audit)
-    table.insert(p.tiles,{pos=t.pos,pitch=t.pitch,roll=t.roll,yaw=t.yaw,hash=t.hash,piece=p})
+    table.insert(p.tiles,{pos=t.pos,pitch=t.pitch,roll=t.roll,yaw=t.yaw,hash=t.hash,form=t.form,piece=p})
     p.cursor=#p.tiles
     p.remaining=1
 end
@@ -524,7 +537,7 @@ end
 local cooldown=0
 local function spawnLog(t,event)
     if not vise.log then return end
-    local label=t.spec and t.spec[1] or (models[choice].." panel "..(t.piece.cursor-1))
+    local label=t.spec and t.spec[1] or t.form or (models[choice].." panel "..(t.piece.cursor-1))
     vise.log("SenchBuild "..label.." "..event.." ticks="..t.age)
 end
 local function pump(dt)
@@ -582,6 +595,11 @@ local function pump(dt)
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
             if budget==0 or #pending>=1 then return end
             local t=p.tiles[p.cursor]
+            if t.form and not read("STREAMING::HAS_MODEL_LOADED","u64->b",t.hash) then
+                t.loading=(t.loading or 0)+1
+                if t.loading>=60 then p.failed="Shape load timeout" end
+                return
+            end
             -- Adjacent faces can have nearly identical origins. Reserve a
             -- vacant point before dispatch and move only the returned prop.
             local a
@@ -845,7 +863,7 @@ local function commitShape(p)
     local result=tx.result
     for _,t in ipairs(result) do
         for _,old in ipairs(p.tiles) do
-            if used[old] or old.pitch~=t.pitch or old.roll~=t.roll or old.yaw~=t.yaw then continue end
+            if used[old] or old.hash~=t.hash or old.pitch~=t.pitch or old.roll~=t.roll or old.yaw~=t.yaw then continue end
             local d=sub(t.pos,old.pos)
             if dot(d,d)<.000001 then
                 used[old]=true
@@ -857,7 +875,7 @@ local function commitShape(p)
     local idx=1
     for _,t in ipairs(result) do
         if t.handle then continue end
-        while used[pool[idx]] do idx+=1 end
+        while used[pool[idx]] or pool[idx].hash~=t.hash do idx+=1 end
         local old=pool[idx]
         used[old]=true
         t.handle=old.handle
@@ -873,7 +891,7 @@ local function commitShape(p)
     for _,old in ipairs(pool) do
         if used[old] then continue end
         park(old)
-        if #spare<6 then old.piece=p table.insert(spare,old)
+        if #spare<6 and old.hash==model.hash then old.piece=p table.insert(spare,old)
         else table.insert(retire,old) count-=1 end
     end
     p.reserve=#spare>0 and {tiles=spare} or nil
@@ -899,13 +917,18 @@ local function changeShape(p,q)
             if not matches(t.handle,t.hash) then release(p.reserve) p.reserve=nil break end
         end
     end
-    local have=#p.tiles+(p.reserve and #p.reserve.tiles or 0)
+    local have=0
+    for _,list in ipairs({p.tiles,p.reserve and p.reserve.tiles or {}}) do
+        for _,t in ipairs(list) do
+            if t.hash==result[1].hash then have+=1 end
+        end
+    end
     local extra=max(0,#result-have)
     if count+#retire+extra>LIMIT then return false end
     local tx={shape=q,result=result,staging=true,tiles={},cursor=1,remaining=extra}
     for i=1,extra do
         local t=result[have+i]
-        table.insert(tx.tiles,{pos=t.pos,hash=t.hash,piece=tx})
+        table.insert(tx.tiles,{pos=t.pos,hash=t.hash,form=t.form,piece=tx})
     end
     count+=extra
     p.swap=tx

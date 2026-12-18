@@ -4,6 +4,7 @@ local keys={}
 local cx,cy,cz=2.5,-2,1.8
 local draws=0
 local function noop() end
+local packEnabled=false
 local fake,serial={},0
 local unload
 local vise={
@@ -14,6 +15,7 @@ local vise={
     ui={on_hud=function(fn) hud=fn end,viewport_size=function() return 1920,1080 end,
         draw_line=function() draws+=1 end,draw_rect=noop,draw_text=noop},
     native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out)
+        if name=="STREAMING::IS_MODEL_VALID" and x:sub(1,5)=="sb09_" then return packEnabled end
         if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
         if name=="MISC::GET_MODEL_DIMENSIONS" then
             buffer.writef32(y,0,-.834) buffer.writef32(y,4,-1.25)

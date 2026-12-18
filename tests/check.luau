@@ -381,3 +381,124 @@ destroy(1)
 settle()
 assert(not next(fake) and count==0)
 print("Six-sheet ramp, door reuse, staged edits and failure rollback passed")
+
+packEnabled=true
+local one=place(1,0,1,0,0)
+assert(rebuild(one))
+settle()
+assert(count==1 and #one.tiles==1)
+local original=one.tiles[1].handle
+local window=table.clone(one)
+window.mask=16
+assert(changeShape(one,window))
+for i=1,10 do pump() end
+assert(fake[original].collision and one.mask==0 and one.swap.remaining==0)
+assert(fake[one.swap.tiles[1].handle].visible==false)
+commitShape(one)
+assert(count==1 and #one.tiles==1 and one.mask==16)
+assert(not fake[original].collision and not fake[original].visible)
+assert(fake[one.tiles[1].handle].model=="sb09_1_16" and fake[one.tiles[1].handle].visible)
+destroy(1)
+settle()
+assert(not next(fake))
+print("Single-object model swap passed with simulated streaming assets")
+
+-- Export a metre-scale, Z-up OBJ library with one named object per form.
+-- Also exercise every mesh in the normal test suite without writing files.
+local exportObj=(...)=="export"
+local function obj(line)
+    if exportObj then print(line) end
+end
+local seen,forms,vertices={},0,0
+local function emitForm(p)
+    local name=formName(p)
+    assert(not seen[name],name)
+    seen[name]=true
+    forms+=1
+    obj("o "..name)
+    local first=vertices
+    local offset=p.k==1 and vec(0,.09,0) or vec(0,0,-.09)
+    local function prism(poly)
+        local base,n=vertices,#poly
+        for layer=0,1 do
+            for _,a in ipairs(poly) do
+                local b=add(a,offset,layer)
+                assert(b.x==b.x and b.y==b.y and b.z==b.z)
+                obj(string.format("v %.6f %.6f %.6f",b.x,b.y,b.z))
+                vertices+=1
+            end
+        end
+        local function tri(i,j,k)
+            obj(string.format("f %d %d %d",base+i,base+j,base+k))
+        end
+        for i=2,n-1 do
+            tri(1,i,i+1)
+            tri(n+1,n+i+1,n+i)
+        end
+        for i=1,n do
+            local j=i%n+1
+            tri(i,i+n,j+n)
+            tri(i,j+n,j)
+        end
+    end
+    local function at(x,y,id) return point(p,x,y,false,id) end
+    if p.k==4 then
+        local a,b,c,d=at(0,0),at(1,0),at(1,1),at(0,1)
+        if p.mask==0 then
+            local mid=at(.5,.5)
+            prism({a,b,mid}) prism({b,c,mid}) prism({c,d,mid}) prism({d,a,mid})
+        elseif a.z+c.z>=b.z+d.z then
+            prism({a,b,c}) prism({a,c,d})
+        else
+            prism({a,b,d}) prism({b,c,d})
+        end
+    elseif p.k==1 and bounds(p.mask,.5) then
+        for i=0,31 do
+            local u,v=i/32,(i+1)/32
+            local a,b=bounds(p.mask,u)
+            local c,d=bounds(p.mask,v)
+            prism({at(u,a),at(v,c),at(v,d),at(u,b)})
+        end
+    else
+        local n=size(p)
+        local door=doorColumn(p)
+        for i=0,n*n-1 do
+            local x,y=i%n,floor(i/n)
+            if not solid(p,(x+.5)/n,(y+.5)/n) and not (p.closed and door==x and y<2) then continue end
+            local a,b,c,d=x/n,y/n,(x+1)/n,(y+1)/n
+            if door==x and y==2 then b=1.96/H end
+            if door==x and y==1 then d=1.96/H end
+            prism({at(a,b,i+1),at(c,b,i+1),at(c,d,i+1),at(a,d,i+1)})
+        end
+    end
+    assert(vertices>first,name)
+end
+for k=1,4 do
+    local p={x=0,y=0,z=0,k=k,r=0,mask=0}
+    if k==3 then
+        emitForm(p)
+        local function traverse(path)
+            if #path>=2 then
+                p.route=path
+                p.mask=routeMask(path)
+                emitForm(p)
+            end
+            for i=1,4 do
+                if not table.find(path,i) and (#path==0 or adjacent(path[#path],i)) then
+                    local nextPath=table.clone(path)
+                    table.insert(nextPath,i)
+                    traverse(nextPath)
+                end
+            end
+        end
+        traverse({})
+    else
+        for mask=0,(k==1 and 510 or 14) do
+            p.mask=mask
+            p.closed=false
+            emitForm(p)
+            if doorColumn(p) then p.closed=true emitForm(p) end
+        end
+    end
+end
+print("# Mesh checks passed",forms,vertices)
