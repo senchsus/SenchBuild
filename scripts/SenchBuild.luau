@@ -262,6 +262,14 @@ local function measure(hash)
 end
 local function loadPanel()
     if model then return end
+    if read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_3_0")) then
+        S=3.662112
+        H=S*.72
+        model={whole=true}
+        loading=nil
+        if vise.log then vise.log("SenchBuild: single-object pack available") end
+        return
+    end
     if loading then
         loading.time+=1
         if read("STREAMING::HAS_MODEL_LOADED","u64->b",loading.hash) then
@@ -306,6 +314,10 @@ local function layout(p,m)
         if read("STREAMING::IS_MODEL_VALID","u64->b",hash) then
             read("STREAMING::REQUEST_MODEL","u64->",hash)
             return {{pos=vec(p.x,p.y,p.z),yaw=(p.r%4)*math.pi/2,pitch=0,hash=hash,form=name}}
+        end
+        if m.whole then
+            if vise.log then vise.log("SenchBuild missing form: "..name) end
+            return {}
         end
     end
     local out={}
@@ -1153,12 +1165,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.1 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.1 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()

@@ -2,7 +2,7 @@
 
 Мод для одиночной игры GTA VI. Ставь деревянные стены, полы, рампы и конусы, вырезай окна и двери, меняй направление подъёма. Если убрать последнюю опору, связанные с ней детали исчезнут.
 
-**[Скрипт 0.9 из main](scripts/SenchBuild.luau)** · [Релиз 0.7](https://github.com/senchsus/SenchBuild/releases/tag/v0.7) · [Управление](#управление) · [Сообщить об ошибке](https://github.com/senchsus/SenchBuild/issues/new/choose)
+**[Скрипт 0.9.1 из main](scripts/SenchBuild.luau)** · [Релиз 0.7](https://github.com/senchsus/SenchBuild/releases/tag/v0.7) · [Управление](#управление) · [Сообщить об ошибке](https://github.com/senchsus/SenchBuild/issues/new/choose)
 
 > **Экспериментальная версия.** Расчётная конфигурация — Windows, GTA VI 1.0.2.1, VODKA и [VISE 0.7.1](https://github.com/letilav0/VISE). Тесты проверяют логику на имитации VISE. Проходимость рамп и загрузку объектов в игре ещё нужно проверить.
 
@@ -10,7 +10,7 @@
 
 1. Закрой игру. Для версии 0.9 открой [SenchBuild.luau](scripts/SenchBuild.luau) и нажми Download raw file. ZIP из релиза 0.7 содержит старую версию.
 2. Убедись, что файл лежит в `scripts/SenchBuild.luau`. При обновлении замени старый файл. Если мод выключен в лаунчере, обнови копию в `scripts/.disabled` и включи её в лаунчере. Оставь только одну копию.
-3. Запусти игру и выйди из машины. При загрузке появится надпись **SenchBuild 0.9 loaded**. С пустыми руками нажми **Z**, выбери **1** и поставь стену клавишей **M**.
+3. Запусти игру и выйди из машины. При загрузке появится надпись **SenchBuild 0.9.1 loaded**. С пустыми руками нажми **Z**, выбери **1** и поставь стену клавишей **M**.
 
 Для удаления закрой игру и удали только `SenchBuild.luau`. Игра и загрузчики в комплект не входят. Скрипту не нужны дополнительные картинки, установщик или ключи API.
 
@@ -111,3 +111,17 @@ luau shapes.luau -a export | grep -E '^(o|v|f) ' > shapes.obj
 Для каждой формы `primitives.bin` содержит массив 16-байтных записей треугольников по [формату OpenRage](https://github.com/ragetools/openrage/blob/main/crates/io/or-io/src/gta6/headerless/write/bound_grow.rs). Индексы вершин отсчитываются с нуля по списку convexHulls, развёрнутому в порядке записи без объединения вершин. Для каждого ребра проверяется обратная ссылка соседнего треугольника. Массив не содержит контейнер ресурса, BVH, таблицу материалов и регистрацию модели. Устанавливать его в игру отдельно нельзя.
 
 Генератор формирует секции коллизии по структуре [BVH OpenRage](https://github.com/ragetools/openrage/blob/main/crates/io/or-io/src/gta6/headerless/write/bvh.rs). В vertices.bin лежат тройки int16, в bvh-frame.bin пять векторов системы координат дерева, в nodes.bin узлы по 16 байт с запасом до capacity. Параметры записаны в geometry файла bounds.json. Сборка повторно читает узлы, проверяет вложенность, покрытие каждого треугольника с запасом 5 мм и погрешность координат менее 0,1 мм. Это отдельные секции без указателей, регистрационных данных и оболочки игрового ресурса.
+
+### Локальная сборка RSC8 для VISE
+
+Экспериментальная сборка для Xbox 1.0.2.1. Игровые ресурсы остаются локально. Нужны Python 3, Luau CLI и [stream-prop из VISE](https://github.com/letilav0/VISE/blob/main/docs/custom-props.md). Извлеки два файла стандартного шаблона камеры по инструкции VISE в donor/. Из корня репозитория запусти в Bash, указав каталог stream-prop в VISE_PROP.
+
+```bash
+cat tests/mock.luau scripts/SenchBuild.luau tests/check.luau > shapes.luau
+luau shapes.luau -a export > all.obj
+python3 tools/shapes.py < all.obj
+PYTHONPATH="$VISE_PROP" python3 tools/pack.py
+PYTHONPATH="$VISE_PROP" python3 tools/verify.py
+```
+
+После проверки при закрытой игре помести папку SenchBuild с 614 ZDR и одним ZTYP в mods/stream. При обнаружении sb09_3_0 скрипт выбирает цельные объекты. В vise.log появится single-object pack available. Без регистрации рампы остаются панели. Для отключения пакета вынеси папку SenchBuild из mods/stream при закрытой игре. Физика собрана из ориентированных коробок внутри одной модели. У скосов, арок и крыш возможны расхождения. Материал коричневый из палитры шаблона. Загрузка и ходьба в игре ещё не проверены.
