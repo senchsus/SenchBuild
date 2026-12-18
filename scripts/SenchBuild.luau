@@ -370,7 +370,7 @@ end
 local function locate(t)
     local a=t.request or t.pos
     for _,flag in ipairs({true,false}) do
-        local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",a.x,a.y,a.z,.095,t.hash,0,flag)
+        local h=read("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE","v3,f32,u64,u64,b->h",a.x,a.y,a.z,t.spec and .095 or .36,t.hash,0,flag)
         if matches(h,t.hash) then return h end
     end
 end
@@ -499,7 +499,13 @@ local function requestHand()
     return false
 end
 local cooldown=0
-local function pump()
+local function spawnLog(t,event)
+    if not vise.log then return end
+    local label=t.spec and t.spec[1] or (models[choice].." panel "..(t.piece.cursor-1))
+    vise.log("SenchBuild "..label.." "..event.." ticks="..t.age)
+end
+local function pump(dt)
+    if type(dt)=="number" and dt>.09 then cooldown=max(cooldown,4) end
     cooldown=max(0,cooldown-1)
     if #retire>0 then
         for _=1,min(2,#retire) do erase(table.remove(retire)) end
@@ -510,16 +516,30 @@ local function pump()
         t.age+=1
         if t.age>5 and t.age%4~=0 then continue end
         local h=locate(t)
+        if h and not owned[h] and not t.spec then
+            local at=position("ENTITY::GET_ENTITY_COORDS","h,b->v3",h,true)
+            local d=at and sub(at,t.request)
+            if not d or dot(d,d)>.36^2 then h=nil end
+        end
         if h and not owned[h] then
+            if t.age>=36 then spawnLog(t,"late arrival") end
             owned[h]=t
             t.handle=h
             if t.cancelled then erase(t)
             elseif t.spec then
-                if not mount(t,h) then erase(t) end
-            elseif configure(t,h) then t.piece.remaining-=1
+                if not mount(t,h) then spawnLog(t,'attach failed') erase(t) else spawnLog(t,'attach requested') end
+            elseif configure(t,h) then
+                t.piece.remaining-=1
+                if t.piece.remaining==0 then spawnLog(t,"ready") end
             else t.piece.failed="Collision failed" end
             table.remove(pending,i)
-        elseif t.age>=(t.spec and 44 or 144) then
+        elseif t.age==36 then
+            local loaded=read("STREAMING::HAS_MODEL_LOADED","u64->b",t.hash)
+            spawnLog(t,"waiting loaded="..tostring(loaded))
+            if loaded==false and not t.cancelled then read("STREAMING::REQUEST_MODEL","u64->",t.hash) end
+        elseif t.age>=(t.spec and 44 or 200) then
+            spawnLog(t,t.cancelled and "cancelled" or "timeout")
+            if t.piece then cooldown=20 end
             if not t.cancelled and t.piece then t.piece.failed="Spawn timeout" end
             table.remove(pending,i)
         end
@@ -536,14 +556,9 @@ local function pump()
             -- Adjacent faces can have nearly identical origins. Reserve a
             -- vacant point before dispatch and move only the returned prop.
             local a
-            for offset=0,2 do
-                t.request=add(t.pos,up,.24*offset)
-                local busy=false
-                for _,other in ipairs(pending) do
-                    local d=sub(t.request,other.request)
-                    if dot(d,d)<.04 then busy=true break end
-                end
-                if not busy and not locate(t) then a=t.request break end
+            for offset=0,3 do
+                t.request=add(t.pos,up,.55+.8*offset)
+                if not locate(t) then a=t.request break end
             end
             if not a then p.failed="Blocked spawn" return end
             local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,false)
@@ -829,7 +844,7 @@ local function drawGrid(p,allowed,extra)
         line(add(p.edge,side,-S*.48),add(p.edge,side,S*.48),allowed and yellow or red,3)
     end
 end
-local function tick()
+local function tick(dt)
     lines={}
     ttl-=1
     status=ttl>0 and notice or ""
@@ -840,7 +855,7 @@ local function tick()
         paint=nil
     end
     if active and not model then loadPanel() end
-    pump()
+    pump(dt)
     for i=#pieces,1,-1 do
         local p=pieces[i]
         if p and p.failed then
@@ -902,7 +917,12 @@ local function tick()
     if not active then return end
     if building>0 and ttl<=0 then status="Building "..building end
     if not model then status=loading and "Loading wood" or "No panel - O retry" end
-    if pressed(79) and not model then choice=0 loading=nil end
+    if pressed(79) and #pieces==0 and #pending==0 and #retire==0 then
+        if not model or choice>=#models then choice=0 end
+        loading,model,previewPiece=nil,nil,nil
+        waitRelease=true
+        return
+    end
     read("PLAYER::DISABLE_PLAYER_FIRING","i32,b->",0,true)
     plans(ped)
     local click,reset,e=pressed(1),pressed(2),pressed(84)
@@ -985,12 +1005,12 @@ local function tick()
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.8 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.8.1 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.8 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.8.1 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()

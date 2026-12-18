@@ -301,3 +301,28 @@ assert(destroy(1)==3)
 for i=1,60 do pump() end
 assert(not next(fake))
 print("Four ramps, bounded native calls, canopy support and compact preview passed")
+
+local delayedPiece=place(2,2,3,0,0)
+assert(rebuild(delayedPiece))
+local first=delayedPiece.tiles[1]
+fake.foreign={model=first.hash,x=first.pos.x,y=first.pos.y,z=first.pos.z+.55}
+local before=serial
+for i=1,5 do pump(.15) end
+assert(serial==before)
+for i=1,3 do pump(.016) end
+assert(serial==before+1 and #pending==1)
+local id=tostring(serial)
+local late=fake[id]
+fake[id]=nil
+for i=1,152 do pump() end
+assert(serial==before+1 and not delayedPiece.failed)
+late.z+=.22
+fake[id]=late
+settle()
+assert(first.handle==id and not fake.foreign.locked)
+close(fake[id].z,first.pos.z)
+destroy(1)
+for i=1,40 do pump() end
+assert(fake.foreign and not owned.foreign)
+fake.foreign=nil
+print("Slow frames, reserved spawn and delayed panel recovery passed")

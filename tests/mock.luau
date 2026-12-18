@@ -47,7 +47,11 @@ local vise={
         if name=="OBJECT::DELETE_OBJECT" then fake[buffer.tostring(x)]=nil end
         if name=="MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then buffer.writef32(out,0,0) return true end
         if name=="PLAYER::PLAYER_PED_ID" then return 1 end
-        if name=="ENTITY::GET_ENTITY_COORDS" then return 2.5,1,0 end
+        if name=="ENTITY::GET_ENTITY_COORDS" then
+            local obj=fake[x]
+            if obj then return obj.x,obj.y,obj.z end
+            return 2.5,1,0
+        end
         if name=="CAMERA::GET_GAMEPLAY_CAM_COORD" then return cx,cy,cz end
         if name=="CAMERA::GET_GAMEPLAY_CAM_ROT" then return 0,0,0 end
         if name=="PED::GET_PED_BONE_INDEX" then return y=='SKEL_L_Hand' and 5 or 6 end
