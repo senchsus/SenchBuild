@@ -35,3 +35,25 @@ jobs:
           name: SenchBuild-shapes-source
           path: shapes/
           retention-days: 14
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'senchsus/SenchBuild' && github.event.before == '0a4e3d8ca6f54953e9dba9b6fa7dfba1fd49a504' && github.event.head_commit.message == 'Release SenchBuild v0.9.8'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Package script and installation guide
+        run: |
+          zip -q SenchBuild-v0.9.8.zip scripts/SenchBuild.luau README.md
+          unzip -t SenchBuild-v0.9.8.zip
+      - name: Publish SenchBuild 0.9.8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.9.8 SenchBuild-v0.9.8.zip scripts/SenchBuild.luau --target "$GITHUB_SHA" --title 'SenchBuild 0.9.8' --notes 'Ускорена очередь строительства и редактирования WOOD. Готовые модели можно ставить каждый кадр при стабильном FPS. Одновременно загружается одна деталь. При просадках FPS сохраняется пауза.
+
+          Для обновления закрой игру и замени scripts/SenchBuild.luau. Сохрани установленный Wood Pack. В ZIP только скрипт и инструкция. Без пакета доступен режим LEGACY по O. Тесты выполнены на имитации VISE.'
