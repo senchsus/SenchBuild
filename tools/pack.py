@@ -70,7 +70,8 @@ def physical(data,boxes):
         put(children+8*i,'Q',0x50000000+o)
         bounds(o,[0]*3,r)
         put(mat+64*i,'16f',*(x for row in axes+[c] for x in row+[0]))
-        d[flags+i*16:flags+i*16+16]=d[flags:flags+16]
+        # Include both the deck and narrow structural member contact masks.
+        struct.pack_into('<QQ',d,flags+i*16,0x3e,0x2007f33e40)
         ext=[dot(r,list(map(abs,row))) for row in zip(*axes)]
         spans.append((sub(c,ext),sub(c,[-x for x in ext])))
     put(root+152,'HH',len(boxes),len(boxes))
