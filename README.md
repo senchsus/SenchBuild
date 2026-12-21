@@ -132,7 +132,9 @@ PYTHONPATH="$VISE_PROP" python3 tools/verify.py
 
 ### Регистрация в версии 0.9.2
 
-Для VISE 0.9.1 сначала используй отдельный sb09_forms.ztyp вместе с 614 ZDR. Убери подмену am_electronics.ztyp из активных ресурсов SenchBuild. После запуска проверь в vise.log событие requested_map_types для sb09_forms.ztyp и строку SenchBuild available forms=1234. Одна лишь запись registered_addon ещё не означает, что каталог загружен.
+Для VISE 0.9.1 можно собрать компактные каталоги. После сборки моделей выполни `PYTHONPATH="$VISE_PROP" python3 tools/compact.py SenchWoodPack/sb09_forms.ztyp single.ztyp compact`. В качестве single.ztyp нужен локальный однообъектный шаблон RSC8 с тремя блоками, как у SenchMoscow. Генератор проверит структуру и запишет четыре базовых каталога и 20 групп эдитов. Устанавливай compact рядом с 614 ZDR. Отключи sb09_forms.ztyp и подмену am_electronics.ztyp в папке мода, чтобы не регистрировать формы дважды.
+
+Для добавления новых каталогов без перезапуска открой F4 → Extensions & Custom Menus → VISE VFS → Rescan mods/ & mods/stream/. Если старые ресурсы уже загружены, полностью закрой игру перед повторным запуском. В журнале нужны requested_map_types для sb09_1_0.ztyp и других базовых форм и SenchBuild available forms=1234. Регистрация ZDR сама по себе не подтверждает доступность моделей.
 
 Если в vise.log есть ошибка MapTypesStore для sb09_forms.ztyp, используй [режим stock-typ VISE](https://github.com/letilav0/VISE/blob/main/docs/custom-props.md). Для собранного локально набора выполни `PYTHONPATH="$VISE_PROP" python3 tools/stock.py SenchWoodPack donor/am_electronics.#typ am_electronics.ztyp`. Установи полученный каталог вместо sb09_forms.ztyp рядом с моделями. Не совмещай с другими заменами am_electronics.ztyp. Архивы игры остаются без изменений.
 
