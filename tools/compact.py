@@ -24,6 +24,13 @@ def build(source,template,out):
         for offset in (8,32):struct.pack_into('<Q',row,offset,h)
         for offset in (120,136):struct.pack_into('<I',row,offset,joaat(name))
         row[64:104]=original.s[a+64:a+104]
+        # Keep the drawable's flags and identifiers. Extension pointers
+        # belong to the original block table and must not cross catalogs.
+        for start,end in ((16,24),(48,56),(104,112),(116,120),(160,184)):
+            row[start:end]=original.s[a+start:a+end]
+        physics=original.field('CBaseArchetypeDef','physicsDictionary')
+        assert physics==sample.field('CBaseArchetypeDef','physicsDictionary')==128
+        struct.pack_into('<I',row,physics,joaat(name))
         struct.pack_into('<f',row,56,120)
         struct.pack_into('<f',row,112,50)
         struct.pack_into('<I',row,132,2)
@@ -54,6 +61,9 @@ def build(source,template,out):
         for ref,n in zip(actual,names):
             a=m.where(ref,184)
             assert m.s[a:a+184]==records[n] and n not in found
+            assert m.u32(a+128)==m.u32(a+136)==joaat(n)
+            assert m.u32(a+48)==m.u32(a+104)!=0 and m.u32(a+108)!=0
+            assert m.u64(a+144)==m.u64(a+152)==0
             found.add(n)
     assert found==set(files.values())
     print(len(groups),'catalogs verified,',len(found),'models')
