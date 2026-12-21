@@ -398,6 +398,12 @@ assert(not next(fake) and count==0)
 print("Six-sheet ramp, door reuse, staged edits and failure rollback passed")
 
 end
+packEnabled="sb09_3_0"
+checkIn=0
+loadPanel()
+assert(model.whole and #layout(candidate(vec(0,0,0),3,0,0),model)==1)
+assert(#layout(candidate(vec(0,0,0),1,0,0),model)==0)
+print("Partial wood registration and legacy recovery passed")
 packEnabled=true
 local one=place(1,0,1,0,0)
 assert(rebuild(one))

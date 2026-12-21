@@ -263,11 +263,17 @@ end
 local allowPanels=false
 local checkIn=0
 local function loadPanel()
-    if not allowPanels and checkIn>0 then checkIn-=1 return end
+    if model and model.whole then return end
+    if checkIn>0 and (model or not allowPanels) then checkIn-=1 return end
     checkIn=29
-    if model then return end
-    if read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_1_0"))
-        and read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_3_0")) then
+    local readyKinds=""
+    for k=1,4 do
+        if read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64("sb09_"..k.."_0")) then
+            readyKinds..=tostring(k)
+        end
+    end
+    if readyKinds~="" then
+        if vise.log then vise.log("SenchBuild available forms="..readyKinds) end
         S=3.662112
         H=S*.72
         model={whole=true}
@@ -275,6 +281,7 @@ local function loadPanel()
         if vise.log then vise.log("SenchBuild: single-object pack available") end
         return
     end
+    if model then return end
     if not allowPanels then
         if checkIn==29 and not loading then
             if vise.log then vise.log("SenchBuild: waiting for am_electronics.ztyp - no automatic panels") end
@@ -1099,7 +1106,11 @@ local function tick(dt)
         edit=nil
         paint=nil
     end
-    if active and not model then loadPanel() end
+    if active and (not model or (not model.whole and #pieces==0 and #pending==0 and #retire==0)) then
+        local previous=model
+        loadPanel()
+        if previous~=model then previewPiece=nil end
+    end
     pump(dt)
     for i=#pieces,1,-1 do
         local p=pieces[i]
@@ -1244,6 +1255,7 @@ local function tick(dt)
     else ghost=previewPiece end
     local reason
     if not model then reason=status
+    elseif model.whole and not read("STREAMING::IS_MODEL_VALID","u64->b",vise.mm3_64(formName(ghost))) then reason="Missing "..formName(ghost)
     elseif building>=40 or #retire>10 then reason="Wait"
     elseif count>=LIMIT then reason="Panel limit"
     elseif not supported(ghost) then reason="No support" end
@@ -1266,12 +1278,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.5 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.6 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.5 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.6 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()

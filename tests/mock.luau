@@ -15,7 +15,7 @@ local vise={
     ui={on_hud=function(fn) hud=fn end,viewport_size=function() return 1920,1080 end,
         draw_line=function() draws+=1 end,draw_rect=noop,draw_text=noop},
     native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out,dynamic)
-        if name=="STREAMING::IS_MODEL_VALID" and x:sub(1,5)=="sb09_" then return packEnabled end
+        if name=="STREAMING::IS_MODEL_VALID" and x:sub(1,5)=="sb09_" then return packEnabled==true or packEnabled==x end
         if name=="STREAMING::HAS_MODEL_LOADED" and x:sub(1,5)=="sb09_" then return false end
         if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
         if name=="MISC::GET_MODEL_DIMENSIONS" then
