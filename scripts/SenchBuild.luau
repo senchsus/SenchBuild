@@ -283,9 +283,12 @@ local function loadPanel()
     end
     if model then return end
     if not allowPanels then
-        if checkIn==29 and not loading then
-            if vise.log then vise.log("SenchBuild: waiting for am_electronics.ztyp - no automatic panels") end
-            loading={waiting=true}
+        loading=loading or {waiting=true,attempts=0}
+        loading.attempts+=1
+        if vise.log and (loading.attempts==1 or loading.attempts==8 or loading.attempts%60==0) then
+            local wall=vise.mm3_64("sb09_1_0")
+            local registered=read("STREAMING::IS_MODEL_IN_CDIMAGE","u64->b",wall)
+            vise.log("SenchBuild: waiting for wood archetypes, wall in CD image="..tostring(registered).." checks="..loading.attempts)
         end
         return
     end
@@ -1278,12 +1281,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.6 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.7 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.6 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.7 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
