@@ -14,7 +14,7 @@ local vise={
     input={is_key_down=function(k) return keys[k]==true end},
     ui={on_hud=function(fn) hud=fn end,viewport_size=function() return 1920,1080 end,
         draw_line=function() draws+=1 end,draw_rect=noop,draw_text=noop},
-    native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out)
+    native={handle_valid=function() return true end,call=function(name,sig,x,y,z,out,dynamic)
         if name=="STREAMING::IS_MODEL_VALID" and x:sub(1,5)=="sb09_" then return packEnabled end
         if name=="STREAMING::HAS_MODEL_LOADED" and x:sub(1,5)=="sb09_" then return false end
         if name=="STREAMING::IS_MODEL_VALID" or name=="STREAMING::HAS_MODEL_LOADED" then return true end
@@ -29,7 +29,7 @@ local vise={
         end
         if name=="VISE::_CREATE_OBJECT" then
             serial+=1
-            fake[tostring(serial)]={model=x,x=y,y=z,z=out}
+            fake[tostring(serial)]={model=x,x=y,y=z,z=out,physics=dynamic}
             return 1
         end
         if name=="OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
@@ -39,6 +39,8 @@ local vise={
             end
             return
         end
+        if name=="ENTITY::DOES_ENTITY_HAVE_PHYSICS" then return fake[x].physics end
+        if name=="ENTITY::SET_ENTITY_HAS_GRAVITY" then fake[x].gravity=y end
         if name=="ENTITY::DOES_ENTITY_EXIST" then return fake[x]~=nil end
         if name=="ENTITY::GET_ENTITY_MODEL" then return fake[x].model end
         if name=="ENTITY::ATTACH_ENTITY_TO_ENTITY" then fake[x].bone=z end

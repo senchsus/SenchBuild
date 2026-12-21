@@ -416,6 +416,10 @@ print("Cold model request and single dispatch passed")
 end
 assert(count==1 and #one.tiles==1)
 local original=one.tiles[1].handle
+audit(one)
+assert(fake[original].physics and fake[original].gravity==false and fake[original].locked and fake[original].collision)
+assert(one.tiles[1].physicsChecked)
+print("Frozen physics body passed")
 local window=table.clone(one)
 window.mask=16
 assert(changeShape(one,window))

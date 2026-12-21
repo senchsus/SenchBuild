@@ -136,6 +136,7 @@ for i,(name,(lo,hi)) in enumerate(models.items()):
     refs.append(ref)
     at=m.where(ref,stride)
     mt._rename(m,at,sp.DEFAULT_MODEL,name)
+    struct.pack_into('<I',m.s,at+m.field('CBaseArchetypeDef','physicsDictionary'),mt.joaat(name))
     struct.pack_into('<f',m.s,at+56,120)
     struct.pack_into('<10f',m.s,at+64,*lo,*hi,*lerp(lo,hi,.5),math.dist(lo,hi)/2)
 off=mt._grow_block(m,lst,8,struct.pack('<%dQ'%len(refs),*refs))

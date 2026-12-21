@@ -476,6 +476,10 @@ local function rebuild(p,tiles)
 end
 local function configure(t,h)
     local a=t.pos
+    if t.form then
+        read("ENTITY::SET_ENTITY_HAS_GRAVITY","h,b->",h,false)
+        read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",h,true,true,false)
+    end
     read("ENTITY::SET_ENTITY_INVINCIBLE","h,b->",h,true)
     read("OBJECT::_SET_OBJECT_ENABLE_DAMAGE","h,b->",h,false)
     read("OBJECT::_SET_OBJECT_ENABLE_FRAGMENT_BREAKING","h,b->",h,false)
@@ -487,6 +491,7 @@ local function configure(t,h)
 end
 -- Audit one nearby panel per tick. A streamed-out handle is never reused.
 local auditIndex=0
+local notice,ttl="",0
 local function audit(a)
     if #pieces==0 or #pending>=1 then return end
     auditIndex=auditIndex%#pieces+1
@@ -498,6 +503,20 @@ local function audit(a)
     local t=p.tiles[p.audit]
     if matches(t.handle,t.hash) then
         t.misses=0
+        if t.form and not t.physicsChecked then
+            local physics=read("ENTITY::DOES_ENTITY_HAVE_PHYSICS","h->b",t.handle)
+            t.checks=(t.checks or 0)+1
+            if physics==false and t.checks==1 then
+                read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",t.handle,false,false,false)
+                read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",t.handle,true,true,false)
+                read("ENTITY::FREEZE_ENTITY_POSITION","h,b->",t.handle,true)
+            end
+            if physics~=false or t.checks>=12 then
+                t.physicsChecked=true
+                if vise.log then vise.log("SenchBuild "..t.form.." physics="..tostring(physics)) end
+                if physics==false then notice,ttl="No physics: "..t.form,180 end
+            end
+        end
         if read("ENTITY::GET_ENTITY_COLLISION_DISABLED","h->b",t.handle) then
             read("ENTITY::SET_ENTITY_COLLISION","h,b,b,b->",t.handle,true,true,false)
         end
@@ -644,7 +663,7 @@ local function pump(dt)
                 if not locate(t) then a=t.request break end
             end
             if not a then p.failed="Blocked spawn" return end
-            local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,false)
+            local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,t.form~=nil)
             if ok~=1 then
                 t.tries=(t.tries or 0)+1
                 if t.form and t.tries==1 and vise.log then vise.log("SenchBuild "..t.form.." spawn rejected: "..tostring(ok)) end
@@ -861,7 +880,7 @@ local function pressed(k)
 end
 local names={"Wall","Floor","Ramp","Roof"}
 local status=""
-local notice,ttl="",0
+
 local function report(n)
     if n>0 then notice,ttl="Collapsed: "..n,100 end
 end
@@ -1247,12 +1266,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.4 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.5 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.4 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.5 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
