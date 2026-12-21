@@ -440,6 +440,19 @@ destroy(1)
 settle()
 assert(not next(fake))
 print("Single-object model swap passed with simulated streaming assets")
+do
+    local before=serial
+    for i=0,3 do assert(rebuild(place(1+i*S,1,3,0,0))) end
+    for i=1,5 do
+        pump(1/60)
+        assert(#pending<=1 and serial-before==math.min(i,4))
+    end
+    for _,p in ipairs(pieces) do assert(p.remaining==0) end
+    while #pieces>0 do destroy(#pieces) end
+    settle()
+    assert(not next(fake))
+    print("Four warm ramps ready in five ticks")
+end
 
 -- Export a metre-scale, Z-up OBJ library with one named object per form.
 -- Also exercise every mesh in the normal test suite without writing files.

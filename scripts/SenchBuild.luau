@@ -618,7 +618,7 @@ local function pump(dt)
         local t=pending[i]
         t.age+=1
         if t.form then t.elapsed=(t.elapsed or 0)+math.clamp(tonumber(dt) or 1/60,.001,.5) end
-        if t.age>5 and t.age%4~=0 then continue end
+        if t.age>5 and t.age%((t.form and t.age<=36) and 2 or 4)~=0 then continue end
         local h=locate(t)
         if h and not owned[h] and not t.spec then
             local at=position("ENTITY::GET_ENTITY_COORDS","h,b->v3",h,true)
@@ -655,13 +655,9 @@ local function pump(dt)
     end
     if cooldown>0 or #pending>0 then return end
     if #pieces==0 and #toolsHeld==0 then return end
-    cooldown=3
-    if requestHand() then return end
-    local budget=1
     for _,owner in ipairs(pieces) do
         local p=owner.swap or owner
         while p.tiles and not p.failed and p.cursor<=#p.tiles do
-            if budget==0 or #pending>=1 then return end
             local t=p.tiles[p.cursor]
             -- VISE::_CREATE_OBJECT requests the model asynchronously itself.
             -- An accepted request stays in pending until its handle arrives.
@@ -673,8 +669,10 @@ local function pump(dt)
                 if not locate(t) then a=t.request break end
             end
             if not a then p.failed="Blocked spawn" return end
+            cooldown=(t.form and (type(dt)~="number" or dt<=.045)) and 1 or 3
             local ok=read("VISE::_CREATE_OBJECT","u64,v3,b->i32",t.hash,a.x,a.y,a.z,t.form~=nil)
             if ok~=1 then
+                cooldown=3
                 t.tries=(t.tries or 0)+1
                 if t.form and t.tries==1 and vise.log then vise.log("SenchBuild "..t.form.." spawn rejected: "..tostring(ok)) end
                 if t.tries>30 then p.failed="Spawn unavailable" end
@@ -684,9 +682,10 @@ local function pump(dt)
             if t.form then spawnLog(t,"spawn accepted") end
             table.insert(pending,t)
             p.cursor+=1
-            budget-=1
+            return
         end
     end
+    if requestHand() then cooldown=3 end
 end
 if vise.on_unload then
     vise.on_unload(function()
@@ -1281,12 +1280,12 @@ local function tick(dt)
         previewPiece=nil
     end
 end
-if vise.log then vise.log("SenchBuild 0.9.7 loaded | Z - Build") end
+if vise.log then vise.log("SenchBuild 0.9.8 loaded | Z - Build") end
 vise.on_tick(tick)
 ui.on_hud(function()
     if not active and hint>0 then
         ui.draw_rect(26,80,330,38,.02,.06,.12,.92,6)
-        ui.draw_text(40,90,"SenchBuild 0.9.7 loaded  |  Z - Build",.4,.88,1,1)
+        ui.draw_text(40,90,"SenchBuild 0.9.8 loaded  |  Z - Build",.4,.88,1,1)
     end
     if not active and #lines==0 then return end
     local w,h=ui.viewport_size()
